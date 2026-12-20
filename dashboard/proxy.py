@@ -121,7 +121,7 @@ async def synthetic_daily(request: Request) -> JSONResponse:
         with psycopg.connect(PSYCOPG_DSN) as conn:
             rows = conn.execute(
                 """
-                SELECT (hm.start_at AT TIME ZONE sb.timezone)::text AS local_date,
+                SELECT (hm.start_at AT TIME ZONE sb.timezone)::date::text AS local_date,
                        hm.type,
                        count(*)  AS sample_count,
                        sum(hm.value) AS total_value

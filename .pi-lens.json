@@ -6,6 +6,9 @@
     },
     "line-length": {
       "ignorePaths": ["docker-compose.yml"]
+    },
+    "reportMissingImports": {
+      "ignorePaths": ["dashboard/proxy.py"]
     }
   }
 }
