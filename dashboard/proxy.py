@@ -32,6 +32,7 @@ import httpx
 import psycopg
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
+from psycopg import sql as psql
 
 logger = logging.getLogger("healthsync-dashboard-proxy")
 logging.basicConfig(
@@ -52,7 +53,7 @@ SYNTHETIC_DEVICE_IDS = [
 
 STATIC_DIR = Path(__file__).resolve().parent
 
-app = FastAPI(title="HealthSync Dashboard Proxy", version="1.1.0")
+app = FastAPI(title="HealthSync Dashboard Proxy", version="1.1.1")
 # 反代要兼容 iPhone 上传（可能数 MB）：读/写超时放宽，连接超时保持短。
 _client = httpx.AsyncClient(timeout=httpx.Timeout(120.0, connect=5.0))
 
@@ -152,33 +153,49 @@ async def synthetic_daily(request: Request) -> JSONResponse:
 
     返回 items[]：{local_date, type, sample_count, total_value}。
     local_date 的计算与后端 local_date_for 一致：按该批次上报的时区换算。
+    from/to/workspace_id 均可选：缺省时对应条件不参与过滤。
     """
     if not PSYCOPG_DSN:
         raise HTTPException(status_code=503, detail="DATABASE_URL not configured")
     date_from = request.query_params.get("from", "")
     date_to = request.query_params.get("to", "")
     workspace_id = request.query_params.get("workspace_id", "")
+    # 动态拼 WHERE：日期条件只在 from/to 非空时加入。原实现全部用
+    # (%s='' OR …) 守卫，但 Postgres 不保证 OR 短路，''::timestamptz 会直接
+    # 报错（502）；且 workspace 守卫的第一个占位符曾误映射到 date_from，
+    # 导致不带 workspace_id 时守卫恒假、静默返回 0 组。
+    # 用 psycopg.sql 组合查询：条件片段是固定白名单，用户输入全走 %s 参数。
+    conds = [
+        psql.SQL("hm.device_id = ANY(%s)"),
+        psql.SQL("(%s = '' OR hm.workspace_id = %s)"),
+    ]
+    args: list[object] = [SYNTHETIC_DEVICE_IDS, workspace_id, workspace_id]
+    if date_from:
+        conds.append(psql.SQL("hm.start_at >= %s::timestamptz"))
+        args.append(date_from)
+    if date_to:
+        conds.append(psql.SQL("hm.start_at < (%s::date + 1)"))
+        args.append(date_to)
+    query = psql.Composed(
+        [
+            psql.SQL(
+                "SELECT (hm.start_at AT TIME ZONE sb.timezone)::date::text AS local_date,"
+                " hm.type,"
+                " count(*) AS sample_count,"
+                " sum(hm.value) AS total_value"
+                " FROM health_metrics hm"
+                " JOIN sync_batches sb"
+                " ON sb.workspace_id = hm.workspace_id"
+                " AND sb.export_id = hm.export_id"
+                " WHERE "
+            ),
+            psql.SQL(" AND ").join(conds),
+            psql.SQL(" GROUP BY 1, 2 ORDER BY 1, 2"),
+        ]
+    )
     try:
         with psycopg.connect(PSYCOPG_DSN) as conn:
-            rows = conn.execute(
-                """
-                SELECT (hm.start_at AT TIME ZONE sb.timezone)::date::text AS local_date,
-                       hm.type,
-                       count(*)  AS sample_count,
-                       sum(hm.value) AS total_value
-                  FROM health_metrics hm
-                  JOIN sync_batches sb
-                    ON sb.workspace_id = hm.workspace_id
-                   AND sb.export_id = hm.export_id
-                 WHERE hm.device_id = ANY(%s)
-                   AND (%s = '' OR hm.workspace_id = %s)
-                   AND (%s = '' OR hm.start_at >= %s::timestamptz)
-                   AND (%s = '' OR hm.start_at < (%s::date + 1))
-              GROUP BY 1, 2
-              ORDER BY 1, 2
-                """,
-                (SYNTHETIC_DEVICE_IDS, date_from, workspace_id, date_from, date_from, date_to, date_to),
-            ).fetchall()
+            rows = conn.execute(query, args).fetchall()
     except psycopg.Error as exc:
         logger.warning("合成日汇总查询失败：%s", exc)
         raise HTTPException(status_code=502, detail=f"database error: {exc}") from exc

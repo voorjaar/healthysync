@@ -9,6 +9,9 @@
     },
     "reportMissingImports": {
       "ignorePaths": ["dashboard/proxy.py"]
+    },
+    "python-sql-injection": {
+      "ignorePaths": ["dashboard/proxy.py"]
     }
   }
 }
