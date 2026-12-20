@@ -179,6 +179,13 @@ td.r,th.r{text-align:right}
   animation:sh 1.2s infinite;transform:translateX(-100%)}
 @keyframes sh{to{transform:translateX(100%)}}
 @media (prefers-reduced-motion:reduce){.sk::after{animation:none}}
+/* ---------- 派单 6 整页占位：骨架形状尺寸（高度贴合最终布局；颜色复用 .sk 的 --sk/--sk-hi token，暗色板零改动） ---------- */
+.skcard{height:184px}                            /* ① KPI 卡骨架（最终实测 184px） */
+.chip-sk{height:33px;border-radius:999px;flex:none} /* chips 骨架（真实 chip 33px、容器 37px） */
+.skring{position:absolute;inset:0;width:150px;height:150px;border-radius:50%}
+@media (max-width:767px){
+  .skcard{height:163px}                          /* 手机卡缩小（padding16/val28/spark28，实测 163px） */
+}
 
 /* ---------- tooltip ---------- */
 #tip{position:fixed;z-index:99;pointer-events:none;background:var(--tip-bg);color:var(--tip-ink);
@@ -603,7 +610,7 @@ async function postJSON(path,body){
  * 数据层：digest ＋ 合成日汇总 ＋ workouts 分页
  * ================================================================ */
 async function loadData(){
-  S.state="loading";renderSkeleton(true);
+  S.state="loading";renderPlaceholders(true);
   const to=dstr(today()),from=dstr(dadd(today(),-S.range));
   try{
     const digest=await api("/api/agent/health-data",{from,to},S.range>=365?30000:10000);
@@ -636,7 +643,7 @@ async function loadData(){
     S.state="error";
     $("errText").textContent="无法连接 HealthSync（"+(e.timeout?"超时":(e.status||e.message))+"）";
     $("errBanner").className="banner err show";
-    renderSkeleton(true);
+    renderPlaceholders(true);
   }
 }
 
@@ -845,15 +852,95 @@ function sparkline(host,src,color){
 /* ================================================================
  * 渲染
  * ================================================================ */
-function renderSkeleton(on){
-  document.querySelectorAll(".chartbox,.spark,.grid4").forEach(el=>{
-    el.querySelectorAll(":scope > .card, :scope > svg").forEach(c=>{
-      if(on){c.dataset.old=c.style.visibility;c.style.visibility="hidden";
-        if(!c.querySelector(":scope > .sk")){const s=document.createElement("div");s.className="sk";
-          s.style.height="24px";s.style.marginTop="10px";s.dataset.tmp="1";c.appendChild(s)}}
-      else{c.style.visibility=c.dataset.old||"";c.querySelectorAll(":scope > .sk[data-tmp]").forEach(x=>x.remove())}
-    });
-  });
+/* ================================================================
+ * 整页占位（派单 6）：加载期向各区块注入贴合最终布局的骨架结构，
+ * 消除冷启动「压缩空塌」——旧 renderSkeleton 只对已渲染的 .card/svg 挂
+ * 24px 骨架条，冷启动时 kpiRow/chips/stats/表格皆空、无可挂对象。
+ * .sk 全部复用现成 shimmer 动画与 --sk/--sk-hi token；data-tmp="ph" 标记
+ * 临时占位供批量清理。切档（7/30/90/365）走同一套：先读现有行数（保持
+ * section 高度）再清内容挂占位。占位形状对齐最终布局高度：KPI 卡 184px、
+ * chips 33px、stats 行 44px（睡眠空态用 16px 细条）、chartbox 骨架块填满、
+ * 表格骨架行 44px（对齐 td 高）、手机卡片列表骨架行。
+ * ================================================================ */
+function renderPlaceholders(on){
+  /* 先移除旧占位（幂等：切档/错误重入不叠加） */
+  document.querySelectorAll("[data-tmp='ph']").forEach(el=>el.remove());
+  if(!on){
+    /* 恢复占位改过的 display（render 函数随后会按四态重设） */
+    for(const id of ["kpiRow","ringsCard","woTableWrap","syncTableWrap","woCards","syncCards","synthRow"]){
+      const el=$(id);
+      if(el&&el.dataset.phDisp!==undefined){el.style.display=el.dataset.phDisp;delete el.dataset.phDisp}
+    }
+    return;
+  }
+  const mob=isMobile();
+  /* 清内容前读现有行数（切档保高）：只数真实内容行（旧占位已移除） */
+  const nSync=document.querySelectorAll("#syncTable tbody tr").length;
+  const nWo=document.querySelectorAll("#woTable tbody tr").length;
+  /* 清现有内容（切档「先清再挂占位」） */
+  for(const id of ["kpiRow","metricChips","woChips","trendStats","sleepStats","bodyStats","trendBox","sleepBox","bodyBox","ringLegend"]){
+    $(id).innerHTML="";
+  }
+  /* display 记账：占位期展示占位容器（renderAll 会按四态重设） */
+  const saveDisp=id=>{const el=$(id);if(el.dataset.phDisp===undefined)el.dataset.phDisp=el.style.display};
+  saveDisp("kpiRow");$("kpiRow").style.display="grid";
+  saveDisp("ringsCard");$("ringsCard").style.display="flex";
+  saveDisp("synthRow");$("synthRow").style.display="flex"; /* 合成开关行：加载期显示（与有合成数据时终态一致，消除 sec-sync 高度差） */
+  $("guideCard").className="card guide"; /* 加载期隐藏空态引导卡 */
+  /* ① KPI 4 卡骨架（卡高对齐最终；手机由 CSS 缩至 163px） */
+  for(let i=0;i<4;i++){
+    const c=document.createElement("div");c.className="card skcard";c.dataset.tmp="ph";
+    c.innerHTML='<div class="sk" style="height:16px;width:55%"></div>'+
+      '<div class="sk" style="height:36px;width:72%;margin-top:8px"></div>'+
+      '<div class="sk" style="height:14px;width:60%;margin-top:8px"></div>'+
+      '<div class="sk" style="height:32px;width:100%;margin-top:10px"></div>';
+    $("kpiRow").appendChild(c);
+  }
+  /* ① 三环骨架圆＋图例骨架行（环卡高度本稳，纯视觉补齐） */
+  const rw=document.querySelector(".rings-wrap");
+  if(rw){const s=document.createElement("div");s.className="sk skring";s.dataset.tmp="ph";rw.appendChild(s)}
+  for(let i=0;i<3;i++){const s=document.createElement("div");s.className="sk";s.dataset.tmp="ph";
+    s.style.cssText="height:14px;width:"+(90-i*16)+"px;margin-bottom:8px";$("ringLegend").appendChild(s)}
+  /* ②③⑤ chips 骨架＋stats 行骨架块＋chartbox 骨架块（填满） */
+  const chipSk=(host,n)=>{for(let i=0;i<n;i++){const s=document.createElement("div");
+    s.className="sk chip-sk";s.dataset.tmp="ph";s.style.width=(56+(i%3)*14)+"px";host.appendChild(s)}};
+  chipSk($("metricChips"),6);
+  chipSk($("woChips"),4);
+  const statsSk=(host,h)=>{for(let i=0;i<4;i++){const s=document.createElement("div");
+    s.className="sk";s.dataset.tmp="ph";s.style.cssText="height:"+h+"px;width:88px";host.appendChild(s)}};
+  statsSk($("trendStats"),44);
+  statsSk($("bodyStats"),44);
+  statsSk($("sleepStats"),16); /* 睡眠当前空态（最终 stats 行高 0），细条保 section 高度 */
+  const boxSk=host=>{const s=document.createElement("div");s.className="sk";s.dataset.tmp="ph";
+    s.style.cssText="height:100%;width:100%";host.appendChild(s)};
+  boxSk($("trendBox"));boxSk($("sleepBox"));boxSk($("bodyBox"));
+  /* ④⑥ 成组骨架行：行数＝现有行数（切档保高）或默认（冷启动）；
+   * 桌面挂表格（骨架行高 44px 对齐 td），手机挂卡片列表（表格隐藏） */
+  const rowSk=(tbody,n,cols)=>{tbody.innerHTML="";
+    for(let i=0;i<n;i++){const tr=document.createElement("tr");tr.dataset.tmp="ph";
+      tr.innerHTML='<td colspan="'+cols+'"><div class="sk" style="height:20px;width:'+(68+(i%4)*7)+'%"></div></td>';
+      tbody.appendChild(tr)}};
+  const cardSk=(host,n)=>{host.innerHTML="";
+    for(let i=0;i<n;i++){const d=document.createElement("div");d.className="rowcard";d.dataset.tmp="ph";
+      d.innerHTML='<div class="sk" style="height:24px;width:46%;margin-bottom:8px"></div>'+
+        '<div class="sk" style="height:28px;width:82%"></div>';
+      host.appendChild(d)}};
+  if(mob){
+    /* 手机：表格隐藏、卡片列表骨架（render 函数会按四态重设 display） */
+    saveDisp("woTableWrap");$("woTableWrap").style.display="none";
+    saveDisp("syncTableWrap");$("syncTableWrap").style.display="none";
+    saveDisp("woCards");$("woCards").style.display="block";
+    saveDisp("syncCards");$("syncCards").style.display="block";
+    cardSk($("woCards"),nWo||4);
+    cardSk($("syncCards"),nSync||8);
+  }else{
+    /* 桌面：表格骨架行可见、空态消息隐藏（切档时上一空态残留的 display:none 需显式恢复）；
+     * wo 骨架 3 行对齐当前空态终态高（woEmpty 184px） */
+    $("woTable").style.display="table";$("woEmpty").style.display="none";
+    $("syncTable").style.display="table";$("syncEmpty").style.display="none";
+    rowSk(document.querySelector("#woTable tbody"),nWo||3,6);
+    rowSk(document.querySelector("#syncTable tbody"),nSync||50,7);
+  }
 }
 
 /* ① 摘要卡（spec §4：步数/睡眠/静息心率/HRV＋对比语义 spec §1） */
@@ -1177,7 +1264,7 @@ function renderSync(){
 
 function renderAll(){
   $("errBanner").className=S.state==="error"?"banner err show":"banner";
-  renderSkeleton(false);
+  renderPlaceholders(false);
   const emptyDb=S.state==="empty-db";
   $("guideCard").className="card guide"+(emptyDb?" show":"");
   $("kpiRow").style.display=emptyDb?"none":"grid";
