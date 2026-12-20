@@ -28,8 +28,7 @@ services:
     depends_on:
       db:
         condition: service_healthy
-    ports:
-      - "${API_HOST_PORT:-8080}:8080"
+    # 单端口定案（2026-12-20 晚）：api 不再对外发布，8080 由 web 代理统一入口。
     healthcheck:
       test:
         - CMD
@@ -41,8 +40,8 @@ services:
       retries: 12
       start_period: 10s
 
-  # 仪表盘 web 服务：静态托管 dashboard/index.html，并把 /api/agent/* 同源代理到 api，
-  # agent token 只在代理层注入（浏览器侧不可见）。见 dashboard/proxy.py。
+  # 仪表盘 web 服务＝LAN 唯一对外入口（8080）：静态托管 dashboard/index.html，
+  # /api/agent/* 同源代理注入 agent token，其余路径兜底反代到 api。见 dashboard/proxy.py。
   web:
     restart: unless-stopped
     build:
@@ -56,13 +55,13 @@ services:
       api:
         condition: service_healthy
     ports:
-      - "${WEB_HOST_PORT:-8081}:8081"
+      - "${WEB_HOST_PORT:-8080}:8080"
     healthcheck:
       test:
         - CMD
         - python
         - -c
-        - "from urllib.request import urlopen; urlopen('http://127.0.0.1:8081/ready', timeout=3).close()"
+        - "from urllib.request import urlopen; urlopen('http://127.0.0.1:8080/ready', timeout=3).close()"
       interval: 5s
       timeout: 4s
       retries: 12
