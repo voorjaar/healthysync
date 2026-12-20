@@ -41,5 +41,32 @@ services:
       retries: 12
       start_period: 10s
 
+  # 仪表盘 web 服务：静态托管 dashboard/index.html，并把 /api/agent/* 同源代理到 api，
+  # agent token 只在代理层注入（浏览器侧不可见）。见 dashboard/proxy.py。
+  web:
+    restart: unless-stopped
+    build:
+      context: .
+      dockerfile: dashboard/Dockerfile
+    environment:
+      AGENT_TOKEN: ${AGENT_TOKEN:?Set AGENT_TOKEN in .env}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-healthsync}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-healthsync}
+      SYNTHETIC_DEVICE_IDS: synthetic-smoke-test
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "${WEB_HOST_PORT:-8081}:8081"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "from urllib.request import urlopen; urlopen('http://127.0.0.1:8081/ready', timeout=3).close()"
+      interval: 5s
+      timeout: 4s
+      retries: 12
+      start_period: 10s
+
 volumes:
   healthsync-postgres-data:

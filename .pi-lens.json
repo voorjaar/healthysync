@@ -1,0 +1,11 @@
+{
+  "$schema": "https://raw.githubusercontent.com/apmantza/pi-lens/master/docs/schema/pi-lens-config-v1.json",
+  "rules": {
+    "no-inner-html-js": {
+      "ignorePaths": ["dashboard/index.html"]
+    },
+    "line-length": {
+      "ignorePaths": ["docker-compose.yml"]
+    }
+  }
+}

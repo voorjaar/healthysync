@@ -1,0 +1,5 @@
+# 仪表盘同源代理的运行时依赖（与 backend/requirements.txt 同版本带）
+fastapi>=0.115,<1
+uvicorn[standard]>=0.34,<1
+httpx>=0.27,<1
+psycopg[binary]>=3.2,<4
