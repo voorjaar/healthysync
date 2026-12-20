@@ -4,6 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>HealthSync 健康仪表盘</title>
+<script>
+/* 首绘前主题解析（spec-v2 §1.1）：读 localStorage["hs-theme"]，auto 按
+ * prefers-color-scheme 解析后写入 data-theme，避免暗色下首绘白闪。
+ * 主逻辑（切换/记忆/跟随）在文档尾部脚本。 */
+(function(){try{var t=localStorage.getItem("hs-theme")||"auto";
+var e=t==="auto"?(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"):(t==="dark"?"dark":"light");
+document.documentElement.setAttribute("data-theme",e)}catch(x){}})();
+</script>
 <style>
 /* ============ 设计 token（照 spec §3，勿改色值） ============ */
 :root{
@@ -12,6 +20,29 @@
   --c-step:#2E7CF6; --c-sleep:#5E5AD0; --c-energy:#F0653E; --c-exercise:#2FB56B;
   --c-stand:#0FB5AE; --c-hr:#FF375F; --c-hrv:#7C5CFC; --c-mass:#D9A514;
   --c-spo2:#0E7490; --c-basal:#8A8F98; --c-flights:#B7793F;
+  /* v2 语义 token（spec-v2 §1.2）：亮值＝现网硬编码值，一字不改；
+   * 暗值在下方 data-theme=dark 块整块覆盖。 */
+  --tip-bg:#1B1E26; --tip-ink:#fff; --tip-line:transparent;
+  --sk:#EDEFF2; --sk-hi:rgba(255,255,255,.7);
+  --pill:#FAFBFC; --warn-bg:#FFF9EC; --warn-ink:#7a5a00; --err-bg:#FDEDED; --err-ink:#8f2f2f;
+  --grid:#EEF0F3; --avg-line:#B9C0CA; --bar-miss:#DDE1E6; --kpi-hover:#C9CFD8; --switch-track:#D3D8DF;
+  --area-op:.08; /* 图表面积填充透明度：亮 8% → 暗 14%（spec-v2 §1.2 派生规则 1） */
+}
+/* 暗色 token（spec-v2 §1.2 照抄级表；变量名与亮色一致，暗下换值） */
+:root[data-theme="dark"]{
+  --bg:#101318; --card:#1A1F27; --ink:#F1F3F6; --ink2:#A6ADBA; --ink3:#6B7380;
+  --line:#2A313C; --ok:#3DC487; --warn:#F0A93A; --danger:#F0645F;
+  --c-step:#5B9BFF; --c-sleep:#8480E8; --c-energy:#FF8A63; --c-exercise:#4ED58C;
+  --c-stand:#35D6CE; --c-hr:#FF6B87; --c-hrv:#A18BFF; --c-mass:#E8BC4A;
+  --c-spo2:#3FA8C9;
+  /* 规格表未列 basal/flights 暗值，按同一「暗底提亮」原则派生 */
+  --c-basal:#A9AFB9; --c-flights:#D9995C;
+  --tip-bg:#2A313C; --tip-ink:#F1F3F6; --tip-line:#3A424F; /* 派生规则 5：tooltip 反色 */
+  --sk:#242B35; --sk-hi:rgba(255,255,255,.06);             /* 派生规则 3：骨架屏 */
+  --pill:#20262F;                                            /* 派生规则 6：同步 pill */
+  --warn-bg:#33290F; --warn-ink:#F5D48A; --err-bg:#351A1A; --err-ink:#F5A9A6; /* 派生规则 4：通栏提示条 */
+  --grid:#242B35; --avg-line:#3A4250; --bar-miss:#2A313C; --kpi-hover:#3A4250; --switch-track:#3A4250;
+  --area-op:.14;
 }
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{overflow-x:hidden}
@@ -21,14 +52,18 @@ body{background:var(--bg);color:var(--ink);
 #canvas{width:max-content;max-width:1228px;flex:none;margin-inline:auto;padding:24px}
 .num{font-variant-numeric:tabular-nums}
 
-/* ---------- 顶栏 ---------- */
+/* 顶栏：品牌＋同步状态＋主题/录入按钮＋时间范围（spec §9；v2 §1.1/§3.2）
+   row1/segwrap 桌面端 display:contents——子元素直接参与顶栏单行 flex；
+   <768px 时 row1 改 flex 成 52px 单行、seg 降为整行横滚第二行（spec-v2 §2.2）。
+   用类而非内联样式：内联会压过媒体查询规则。 */
+.row1,.segwrap{display:contents}
 .topbar{position:sticky;top:0;z-index:50;background:var(--card);border:1px solid var(--line);
   border-radius:12px;height:56px;display:flex;align-items:center;gap:16px;padding:0 20px;margin-bottom:16px}
 .brand{display:flex;flex-direction:column;line-height:1.2}
 .brand b{font-size:17px;font-weight:700}
 .brand span{font-size:12px;color:var(--ink3)}
 .syncpill{display:flex;align-items:center;gap:7px;font-size:13px;color:var(--ink2);
-  border:1px solid var(--line);border-radius:999px;padding:5px 12px;background:#FAFBFC}
+  border:1px solid var(--line);border-radius:999px;padding:5px 12px;background:var(--pill)}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--ok);flex:none}
 .dot.warn{background:var(--warn)} .dot.danger{background:var(--danger)}
 .spacer{flex:1}
@@ -36,13 +71,23 @@ body{background:var(--bg);color:var(--ink);
 .seg button{appearance:none;border:0;background:transparent;font:13px/1 inherit;color:var(--ink2);
   padding:9px 14px;cursor:pointer}
 .seg button+button{border-left:1px solid var(--line)}
-.seg button.on{background:#fff;color:var(--ink);font-weight:600;box-shadow:inset 0 0 0 1px var(--line)}
+.seg button.on{background:var(--card);color:var(--ink);font-weight:600;box-shadow:inset 0 0 0 1px var(--line)}
 .seg button:focus-visible{outline:2px solid rgba(46,124,246,.5);outline-offset:-2px}
+/* 顶栏图标/文字按钮（spec-v2 §1.1/§3.2；触屏 44×44 见 <768px 块） */
+.iconbtn{appearance:none;border:1px solid var(--line);background:var(--card);color:var(--ink2);
+  width:32px;height:32px;border-radius:8px;cursor:pointer;display:flex;align-items:center;justify-content:center;flex:none;padding:0}
+.addbtn{appearance:none;border:1px solid var(--line);background:var(--card);color:var(--ink);
+  border-radius:999px;padding:6px 14px;font:13px/1 inherit;cursor:pointer;flex:none;display:flex;align-items:center;gap:2px}
+/* hover 依赖只在可 hover 设备生效（spec-v2 §2.4：hover:none 下去掉 hover 变色） */
+@media (hover:hover){
+  .iconbtn:hover{color:var(--ink)}
+  .addbtn:hover{border-color:var(--ink3)}
+}
 
 /* ---------- 通栏提示条 ---------- */
 .banner{display:none;align-items:center;gap:10px;border:1px solid var(--line);border-left:4px solid var(--warn);
-  background:#FFF9EC;border-radius:10px;padding:10px 14px;margin-bottom:16px;font-size:13px;color:#7a5a00}
-.banner.err{border-left-color:var(--danger);background:#FDEDED;color:#8f2f2f}
+  background:var(--warn-bg);border-radius:10px;padding:10px 14px;margin-bottom:16px;font-size:13px;color:var(--warn-ink)}
+.banner.err{border-left-color:var(--danger);background:var(--err-bg);color:var(--err-ink)}
 .banner.show{display:flex}
 .banner .retry{margin-left:auto;border:1px solid currentColor;background:transparent;border-radius:8px;
   padding:5px 12px;font:13px/1 inherit;cursor:pointer;color:inherit}
@@ -54,9 +99,10 @@ section{margin-bottom:28px}
 .sec-head h2{font-size:17px;font-weight:600}
 .sec-head .note{margin-left:auto;font-size:12px;color:var(--ink3)}
 .grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px}
 .kpi{cursor:pointer;transition:border-color .15s}
-.kpi:hover{border-color:#C9CFD8}
+@media (hover:hover){.kpi:hover{border-color:var(--kpi-hover)}}
 .kpi:focus-visible{outline:2px solid rgba(46,124,246,.5)}
 .kpi .lab{font-size:13px;color:var(--ink2);display:flex;align-items:center;gap:6px}
 .kpi .sw{width:8px;height:8px;border-radius:2px;flex:none}
@@ -89,10 +135,10 @@ section{margin-bottom:28px}
 /* ---------- 趋势 ---------- */
 .chips{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
 .chips.scrollx{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px}
-.chip{border:1px solid var(--line);background:#fff;border-radius:999px;padding:6px 14px;font:13px/1 inherit;
+.chip{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:6px 14px;font:13px/1 inherit;
   color:var(--ink2);cursor:pointer;display:flex;align-items:center;gap:6px;white-space:nowrap}
 .chip .sw{width:8px;height:8px;border-radius:2px}
-.chip.on{background:var(--ink);border-color:var(--ink);color:#fff;font-weight:600}
+.chip.on{background:var(--ink);border-color:var(--ink);color:var(--bg);font-weight:600}
 .chip:focus-visible{outline:2px solid rgba(46,124,246,.5);outline-offset:1px}
 .chart-card{padding:20px}
 .chart-head{display:flex;align-items:baseline;gap:12px;margin-bottom:6px}
@@ -102,6 +148,8 @@ section{margin-bottom:28px}
 .stats .s .k{font-size:12px;color:var(--ink3)}
 .stats .s .v{font-size:17px;font-weight:600}
 .chartbox{position:relative;height:280px}
+.chartbox.h-sleep{height:200px}
+.chartbox.h-body{height:220px}
 .chartbox svg{display:block;width:100%;height:100%}
 
 /* ---------- 通用表格 ---------- */
@@ -111,20 +159,28 @@ td{font-size:14px;padding:0 10px;height:44px;border-bottom:1px solid var(--line)
 tr:last-child td{border-bottom:0}
 td.r,th.r{text-align:right}
 .daygroup td{height:32px;font-size:12px;font-weight:600;color:var(--ink3);border-bottom:1px solid var(--line)}
+/* 表格降级卡片列表（<768px，spec-v2 §2.3）：同一份数据两套 DOM，JS 按断点切换可见性 */
+.rowcards{display:none}
+.rowcard{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:8px}
+.rowcard:last-child{margin-bottom:0}
+.rowcard .r1{font-size:14px;font-weight:600;display:flex;justify-content:space-between;gap:8px}
+.rowcard .r2{font-size:12px;color:var(--ink2);margin-top:3px;line-height:1.6}
+.daygroup-m{font-size:12px;font-weight:600;color:var(--ink3);padding:10px 4px 2px}
 
 /* ---------- 空态/骨架/错误 ---------- */
 .empty{display:none;flex-direction:column;align-items:center;gap:8px;padding:36px 16px;color:var(--ink2);text-align:center}
 .empty .ic{font-size:24px}
 .empty .h{font-size:15px;font-weight:600;color:var(--ink)}
 .empty .p{font-size:13px;color:var(--ink2)}
-.sk{background:#EDEFF2;border-radius:6px;position:relative;overflow:hidden}
-.sk::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(255,255,255,.7),transparent);
+.sk{background:var(--sk);border-radius:6px;position:relative;overflow:hidden}
+.sk::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,var(--sk-hi),transparent);
   animation:sh 1.2s infinite;transform:translateX(-100%)}
 @keyframes sh{to{transform:translateX(100%)}}
 @media (prefers-reduced-motion:reduce){.sk::after{animation:none}}
 
 /* ---------- tooltip ---------- */
-#tip{position:fixed;z-index:99;pointer-events:none;background:#1B1E26;color:#fff;font-size:12px;line-height:1.5;
+#tip{position:fixed;z-index:99;pointer-events:none;background:var(--tip-bg);color:var(--tip-ink);
+  border:1px solid var(--tip-line);font-size:12px;line-height:1.5;
   border-radius:8px;padding:7px 10px;opacity:0;transition:opacity .1s;max-width:240px}
 #tip b{font-weight:600}
 
@@ -132,7 +188,7 @@ td.r,th.r{text-align:right}
 .synth-row{display:flex;align-items:center;gap:10px;margin-top:12px;font-size:13px;color:var(--ink2)}
 .switch{position:relative;width:36px;height:20px;flex:none;cursor:pointer}
 .switch input{opacity:0;width:100%;height:100%;position:absolute;margin:0;cursor:pointer}
-.switch .tr{position:absolute;inset:0;background:#D3D8DF;border-radius:999px;transition:background .15s}
+.switch .tr{position:absolute;inset:0;background:var(--switch-track);border-radius:999px;transition:background .15s}
 .switch .tr::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;
   background:#fff;transition:left .15s}
 .switch input:checked+.tr{background:var(--c-step)}
@@ -140,20 +196,68 @@ td.r,th.r{text-align:right}
 .switch input:focus-visible+.tr{outline:2px solid rgba(46,124,246,.5);outline-offset:2px}
 .footnote{font-size:12px;color:var(--ink3);line-height:1.8;padding:4px 2px 24px}
 @media (max-width:1023px){.grid4{grid-template-columns:repeat(2,1fr)}}
-@media (max-width:639px){.grid4{grid-template-columns:1fr}.topbar{flex-wrap:wrap;height:auto;padding:12px 16px}}
+/* ---------- <768px 手机竖屏（spec-v2 §2.2–2.4，照抄级） ---------- */
+@media (max-width:767px){
+  #canvas{width:100%;padding:12px}
+  section{margin-bottom:20px}
+  /* 顶栏两行化：行1＝品牌＋pill＋主题/录入图标钮（52px）；行2＝分段控件整行横滚（44px） */
+  .topbar{flex-wrap:wrap;height:auto;padding:0 12px;gap:10px}
+  .topbar .row1{display:flex;align-items:center;gap:10px;width:100%;height:52px}
+  .topbar .seg{order:3;width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;margin-bottom:8px}
+  .seg button{padding:0 16px;height:44px;flex:none}
+  /* 手机行1顺序＝主题钮在前、录入钮在后（spec-v2 §2.5 线框）；桌面顺序由 order 保证录入在主题左侧（§3.2） */
+  #themeBtn{order:1}#entryBtn{order:2}
+  .addbtn{width:44px;height:44px;border-radius:8px;padding:0;justify-content:center}
+  .addbtn .etxt{display:none}
+  .iconbtn{width:44px;height:44px}
+  /* ① 摘要卡 1 列；④ 汇总卡 1 列 */
+  .grid4,.grid3{grid-template-columns:1fr;gap:12px}
+  .card{padding:16px}
+  .kpi .val{font-size:28px}
+  .spark{height:28px}.spark svg{height:28px}
+  /* ① 三环 120px 居中；图例纵排每项一行；日期/目标行置底 */
+  .rings-card{flex-direction:column;align-items:center;gap:16px;padding:20px 16px}
+  .rings-wrap{width:120px;height:120px}
+  .ring-legend{flex-direction:column;gap:12px;width:100%}
+  .ring-item{flex-direction:row;align-items:baseline;gap:10px}
+  .rings-date{margin-left:0;text-align:center}
+  /* ②④ chips 行横滚，触控目标 40px */
+  .chips.scrollx .chip{min-height:40px;padding:0 14px}
+  /* 图表高度：② 280→200、③ 200→160、⑤ 220→180 */
+  .chartbox{height:200px}
+  .chartbox.h-sleep{height:160px}
+  .chartbox.h-body{height:180px}
+  /* 统计行：前三列等宽，样本天数折第二行 */
+  .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+  .stats .s:nth-child(4){grid-column:1/-1}
+  .sec-head .note{display:none}
+  /* ⑥ 合成开关行触控目标 44px，轨道 44×24 */
+  .synth-row{min-height:44px}
+  .switch{width:44px;height:24px}
+  .switch .tr::after{width:20px;height:20px}
+  .switch input:checked+.tr::after{left:20px}
+}
 </style>
 </head>
 <body>
 <div id="canvas">
 
-  <!-- 顶栏：品牌＋同步状态＋时间范围（spec §9） -->
+  <!-- 顶栏：品牌＋同步状态＋主题/录入按钮＋时间范围（spec §9；v2 §1.1/§3.2）
+       row1/segwrap 为 display:contents——桌面端全部参与顶栏单行 flex；
+       <768px 时 row1 成 52px 单行、seg 降为整行横滚第二行（spec-v2 §2.2）。 -->
   <div class="topbar">
-    <div class="brand"><b>HealthSync</b><span>个人健康数据</span></div>
-    <div class="syncpill"><span class="dot" id="syncdot"></span><span id="synctext" class="num">—</span></div>
-    <div class="spacer"></div>
-    <div class="seg" id="rangeSeg" role="group" aria-label="时间范围">
-      <button data-r="7">7天</button><button data-r="30" class="on">30天</button>
-      <button data-r="90">90天</button><button data-r="365">365天</button>
+    <div class="row1">
+      <div class="brand"><b>HealthSync</b><span>个人健康数据</span></div>
+      <div class="syncpill"><span class="dot" id="syncdot"></span><span id="synctext" class="num">—</span></div>
+      <div class="spacer"></div>
+      <button class="addbtn" id="entryBtn" aria-label="手动录入"><span aria-hidden="true">＋</span><span class="etxt"> 录入</span></button>
+      <button class="iconbtn" id="themeBtn" aria-label="主题"></button>
+    </div>
+    <div class="segwrap">
+      <div class="seg" id="rangeSeg" role="group" aria-label="时间范围">
+        <button data-r="7">7天</button><button data-r="30" class="on">30天</button>
+        <button data-r="90">90天</button><button data-r="365">365天</button>
+      </div>
     </div>
   </div>
 
@@ -205,7 +309,7 @@ td.r,th.r{text-align:right}
     <div class="card chart-card">
       <div class="chart-head"><span class="t">每晚睡眠时长</span><span class="g" id="sleepGrain">粒度：日</span></div>
       <div class="stats" id="sleepStats"></div>
-      <div class="chartbox" style="height:200px" id="sleepBox"></div>
+      <div class="chartbox h-sleep" id="sleepBox"></div>
       <div class="empty" id="sleepEmpty"><span class="ic">◌</span><span class="h"></span>
         <span class="p">在 iPhone 上打开 HealthSync，等待一次同步完成</span></div>
     </div>
@@ -215,7 +319,7 @@ td.r,th.r{text-align:right}
   <section id="sec-workout">
     <div class="sec-head"><span class="bar" style="background:var(--c-exercise)"></span><h2>运动</h2>
       <span class="note">workouts / workout_daily_summaries</span></div>
-    <div class="grid4" style="grid-template-columns:repeat(3,1fr)">
+    <div class="grid4 grid3">
       <div class="card"><div class="lab" style="font-size:13px;color:var(--ink2)">训练次数</div>
         <div class="val num" style="font-size:28px;font-weight:700" id="woCount">—</div>
         <div class="sub" style="font-size:12px;color:var(--ink3)" id="woCountSub"> </div></div>
@@ -226,14 +330,16 @@ td.r,th.r{text-align:right}
         <div class="val num" style="font-size:28px;font-weight:700" id="woEnergy">—</div>
         <div class="sub" style="font-size:12px;color:var(--ink3)" id="woEnergySub"> </div></div>
     </div>
-    <div class="chips" id="woChips" style="margin-top:16px"></div>
-    <div class="card" style="padding:8px 12px">
+    <div class="chips scrollx" id="woChips" style="margin-top:16px"></div>
+    <div class="card" style="padding:8px 12px" id="woTableWrap">
       <table id="woTable"><thead><tr>
         <th>日期时间</th><th>类型</th><th class="r">时长</th><th class="r">能量</th><th class="r">距离</th><th>来源</th>
       </tr></thead><tbody></tbody></table>
       <div class="empty" id="woEmpty"><span class="ic">◌</span><span class="h"></span>
         <span class="p">在 iPhone 上打开 HealthSync，等待一次同步完成</span></div>
     </div>
+    <!-- <768px 降级：2 行卡片列表（spec-v2 §2.3），同一份数据两套 DOM，JS 按断点切换 -->
+    <div class="rowcards" id="woCards"></div>
   </section>
 
   <!-- ⑤ 身体 -->
@@ -243,7 +349,7 @@ td.r,th.r{text-align:right}
     <div class="card chart-card">
       <div class="chart-head"><span class="t">体重</span><span class="g">测量类指标 · 按日平均</span></div>
       <div class="stats" id="bodyStats"></div>
-      <div class="chartbox" style="height:220px" id="bodyBox"></div>
+      <div class="chartbox h-body" id="bodyBox"></div>
       <div class="empty" id="bodyEmpty"><span class="ic">◌</span><span class="h"></span>
         <span class="p">在 iPhone 上打开 HealthSync，等待一次同步完成</span></div>
     </div>
@@ -253,13 +359,15 @@ td.r,th.r{text-align:right}
   <section id="sec-sync">
     <div class="sec-head"><span class="bar" style="background:var(--c-basal)"></span><h2>同步</h2>
       <span class="note">GET /api/agent/syncs</span></div>
-    <div class="card" style="padding:8px 12px">
+    <div class="card" style="padding:8px 12px" id="syncTableWrap">
       <table id="syncTable"><thead><tr>
         <th>接收时间</th><th>来源</th><th>schema</th><th class="r">指标条数</th><th class="r">训练条数</th><th>覆盖日期</th><th>export_id</th>
       </tr></thead><tbody></tbody></table>
       <div class="empty" id="syncEmpty"><span class="ic">◌</span><span class="h">还没有同步记录</span>
         <span class="p">在 iPhone 上打开 HealthSync，等待一次同步完成</span></div>
     </div>
+    <!-- <768px 降级：2 行卡片列表（spec-v2 §2.3） -->
+    <div class="rowcards" id="syncCards"></div>
     <div class="synth-row" id="synthRow" style="display:none">
       <label class="switch"><input type="checkbox" id="synthToggle"><span class="tr"></span></label>
       <span>计入合成冒烟行（device_id=<code>synthetic-smoke-test</code>）——默认剔除，不计入任何卡片与图表</span>
@@ -285,27 +393,29 @@ td.r,th.r{text-align:right}
  * agg: "sum" 求和类（周/月聚合＝Σ total_value）
  *      "measure" 测量类（先按日 average_value，再对天平均）
  * conv: 单位换算（spec §4 单位换算表，照抄）
+ * hex 存 var(--c-*) 引用而非硬编码色值（spec-v2 §1.3 关键迁移点：
+ * 主题切换时 SVG/内联样式随 token 自动换色，JS 不硬编色值）。
  */
 const METRICS=[
- {type:"step_count",name:"步数",hex:"#2E7CF6",unit:"步",agg:"sum",fmt:v=>fmtInt(v)},
- {type:"sleep_analysis",name:"睡眠",hex:"#5E5AD0",unit:"小时",agg:"sum",conv:v=>v/3600,fmt:v=>v.toFixed(1)},
- {type:"resting_heart_rate",name:"静息心率",hex:"#FF375F",unit:"bpm",agg:"measure",fmt:v=>Math.round(v).toString()},
- {type:"hrv_sdnn",name:"HRV",hex:"#7C5CFC",unit:"ms",agg:"measure",fmt:v=>Math.round(v).toString()},
- {type:"active_energy",name:"活动能量",hex:"#F0653E",unit:"kcal",agg:"sum",fmt:v=>fmtInt(v)},
- {type:"apple_exercise_time",name:"锻炼时长",hex:"#2FB56B",unit:"min",agg:"sum",fmt:v=>fmtInt(v)},
- {type:"apple_stand_time",name:"站立时间",hex:"#0FB5AE",unit:"小时",agg:"sum",conv:v=>v/60,fmt:v=>v.toFixed(1)},
- {type:"body_mass",name:"体重",hex:"#D9A514",unit:"kg",agg:"measure",fmt:v=>v.toFixed(1)},
- {type:"oxygen_saturation",name:"血氧",hex:"#0E7490",unit:"%",agg:"measure",conv:v=>v*100,fmt:v=>v.toFixed(1)},
- {type:"heart_rate",name:"心率",hex:"#FF375F",unit:"bpm",agg:"measure",fmt:v=>Math.round(v).toString()},
- {type:"respiratory_rate",name:"呼吸频率",hex:"#8A8F98",unit:"次/分",agg:"measure",fmt:v=>v.toFixed(1)},
- {type:"distance_walking_running",name:"距离（步跑）",hex:"#2E7CF6",unit:"km",agg:"sum",conv:v=>v/1000,fmt:v=>v.toFixed(1)},
- {type:"distance_cycling",name:"距离（骑行）",hex:"#2E7CF6",unit:"km",agg:"sum",conv:v=>v/1000,fmt:v=>v.toFixed(1)},
- {type:"time_in_daylight",name:"日照时长",hex:"#D9A514",unit:"min",agg:"sum",fmt:v=>fmtInt(v)},
- {type:"flights_climbed",name:"爬楼层数",hex:"#B7793F",unit:"层",agg:"sum",fmt:v=>fmtInt(v)},
- {type:"water",name:" dietary 水",hex:"#0FB5AE",unit:"L",agg:"sum",fmt:v=>v.toFixed(1)},
- {type:"body_mass_index",name:"BMI",hex:"#D9A514",unit:"",agg:"measure",fmt:v=>v.toFixed(1)},
- {type:"vo2_max",name:"VO2max",hex:"#2FB56B",unit:"ml/kg·min",agg:"measure",fmt:v=>v.toFixed(1)},
- {type:"apple_sleeping_wrist_temperature",name:"腕温",hex:"#F0653E",unit:"°C",agg:"measure",fmt:v=>v.toFixed(2)},
+ {type:"step_count",name:"步数",hex:"var(--c-step)",unit:"步",agg:"sum",fmt:v=>fmtInt(v)},
+ {type:"sleep_analysis",name:"睡眠",hex:"var(--c-sleep)",unit:"小时",agg:"sum",conv:v=>v/3600,fmt:v=>v.toFixed(1)},
+ {type:"resting_heart_rate",name:"静息心率",hex:"var(--c-hr)",unit:"bpm",agg:"measure",fmt:v=>Math.round(v).toString()},
+ {type:"hrv_sdnn",name:"HRV",hex:"var(--c-hrv)",unit:"ms",agg:"measure",fmt:v=>Math.round(v).toString()},
+ {type:"active_energy",name:"活动能量",hex:"var(--c-energy)",unit:"kcal",agg:"sum",fmt:v=>fmtInt(v)},
+ {type:"apple_exercise_time",name:"锻炼时长",hex:"var(--c-exercise)",unit:"min",agg:"sum",fmt:v=>fmtInt(v)},
+ {type:"apple_stand_time",name:"站立时间",hex:"var(--c-stand)",unit:"小时",agg:"sum",conv:v=>v/60,fmt:v=>v.toFixed(1)},
+ {type:"body_mass",name:"体重",hex:"var(--c-mass)",unit:"kg",agg:"measure",fmt:v=>v.toFixed(1)},
+ {type:"oxygen_saturation",name:"血氧",hex:"var(--c-spo2)",unit:"%",agg:"measure",conv:v=>v*100,fmt:v=>v.toFixed(1)},
+ {type:"heart_rate",name:"心率",hex:"var(--c-hr)",unit:"bpm",agg:"measure",fmt:v=>Math.round(v).toString()},
+ {type:"respiratory_rate",name:"呼吸频率",hex:"var(--c-basal)",unit:"次/分",agg:"measure",fmt:v=>v.toFixed(1)},
+ {type:"distance_walking_running",name:"距离（步跑）",hex:"var(--c-step)",unit:"km",agg:"sum",conv:v=>v/1000,fmt:v=>v.toFixed(1)},
+ {type:"distance_cycling",name:"距离（骑行）",hex:"var(--c-step)",unit:"km",agg:"sum",conv:v=>v/1000,fmt:v=>v.toFixed(1)},
+ {type:"time_in_daylight",name:"日照时长",hex:"var(--c-mass)",unit:"min",agg:"sum",fmt:v=>fmtInt(v)},
+ {type:"flights_climbed",name:"爬楼层数",hex:"var(--c-flights)",unit:"层",agg:"sum",fmt:v=>fmtInt(v)},
+ {type:"water",name:" dietary 水",hex:"var(--c-stand)",unit:"L",agg:"sum",fmt:v=>v.toFixed(1)},
+ {type:"body_mass_index",name:"BMI",hex:"var(--c-mass)",unit:"",agg:"measure",fmt:v=>v.toFixed(1)},
+ {type:"vo2_max",name:"VO2max",hex:"var(--c-exercise)",unit:"ml/kg·min",agg:"measure",fmt:v=>v.toFixed(1)},
+ {type:"apple_sleeping_wrist_temperature",name:"腕温",hex:"var(--c-energy)",unit:"°C",agg:"measure",fmt:v=>v.toFixed(2)},
 ];
 const METRIC_BY_TYPE=Object.fromEntries(METRICS.map(m=>[m.type,m]));
 /* 运动类型中文标签（spec §7） */
@@ -327,6 +437,8 @@ const S={
 };
 const $=id=>document.getElementById(id);
 const fmtInt=v=>Math.round(v).toLocaleString("zh-CN");
+/* 是否手机档（<768px）：表格/卡片列表可见性切换用（spec-v2 §2.3） */
+const isMobile=()=>window.innerWidth<768;
 
 /* ---------- 日期工具 ---------- */
 function dstr(d){return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")}
@@ -352,11 +464,12 @@ function fmtVal(m,v){
   return m.fmt?m.fmt(x):fmtInt(x);
 }
 
-/* ---------- 带超时的同源 fetch（spec §8：超时 10s） ---------- */
-async function api(path,params){
+/* ---------- 带超时的同源 fetch（spec §8：超时 10s；
+   365d 例外 30s——年跨度 digest 实测 20–25s，10s 必超时，工程判断偏离并记录在报告） ---------- */
+async function api(path,params,timeoutMs){
   const qs=params?"?"+new URLSearchParams(params).toString():"";
   const ctl=new AbortController();
-  const timer=setTimeout(()=>ctl.abort(),10000);
+  const timer=setTimeout(()=>ctl.abort(),timeoutMs||10000);
   try{
     const res=await fetch(path+qs,{signal:ctl.signal});
     if(!res.ok){const e=new Error("HTTP "+res.status);e.status=res.status;throw e}
@@ -374,7 +487,7 @@ async function loadData(){
   S.state="loading";renderSkeleton(true);
   const to=dstr(today()),from=dstr(dadd(today(),-S.range));
   try{
-    const digest=await api("/api/agent/health-data",{from,to});
+    const digest=await api("/api/agent/health-data",{from,to},S.range>=365?30000:10000);
     S.digest=digest;
     /* 合成设备逐日贡献（代理层 DB 查询），失败不阻塞主数据 */
     let synth=[];
@@ -501,6 +614,8 @@ function svgEl(tag,attrs){const e=document.createElementNS(NS,tag);for(const k i
 function showTip(ev,html){const t=$("tip");t.innerHTML=html;t.style.opacity=1;
   t.style.left=Math.min(window.innerWidth-250,ev.clientX+14)+"px";t.style.top=(ev.clientY+14)+"px"}
 function hideTip(){$("tip").style.opacity=0}
+/* 触屏：点按别处消失 tooltip（spec-v2 §2.4）；图表矩形上的点击自行 stopPropagation */
+document.addEventListener("click",hideTip);
 
 function lineChart(box,m,points){
   box.innerHTML="";const H=box.clientHeight||280,W=box.clientWidth||1100;
@@ -515,12 +630,12 @@ function lineChart(box,m,points){
   const X=i=>pad.l+(W-pad.l-pad.r)*(points.length===1?0.5:i/(points.length-1));
   const Y=v=>pad.t+(H-pad.t-pad.b)*(1-(v-min)/(max-min));
   [0.25,0.5,0.75].forEach(f=>{const y=pad.t+(H-pad.t-pad.b)*f;
-    svg.appendChild(svgEl("line",{x1:pad.l,x2:W-pad.r,y1:y,y2:y,stroke:"#EEF0F3","stroke-width":1}))});
+    svg.appendChild(svgEl("line",{x1:pad.l,x2:W-pad.r,y1:y,y2:y,stroke:"var(--grid)","stroke-width":1}))});
   /* 测量类浮动基线必须标 min/max 刻度（spec §6） */
   if(m.agg!=="sum"){
     [[min,"min"],[max,"max"]].forEach(([v])=>{
       const y=Y(v);
-      const t=svgEl("text",{x:W-pad.r,y:y-3,"text-anchor":"end","font-size":10,fill:"#9AA1AC"});
+      const t=svgEl("text",{x:W-pad.r,y:y-3,"text-anchor":"end","font-size":10,fill:"var(--ink3)"});
       t.textContent=fmtVal(m,v);svg.appendChild(t)});
   }
   const pts=[];let seg=[];
@@ -530,17 +645,23 @@ function lineChart(box,m,points){
   pts.forEach(seg=>{
     const d="M"+seg.map(p=>p[0].toFixed(1)+","+p[1].toFixed(1)).join("L");
     svg.appendChild(svgEl("path",{d,fill:"none",stroke:m.hex,"stroke-width":2,"stroke-linejoin":"round","stroke-linecap":"round"}));
-    if(area)svg.appendChild(svgEl("path",{d:d+"L"+seg[seg.length-1][0]+","+(H-pad.b)+"L"+seg[0][0]+","+(H-pad.b)+"Z",fill:m.hex,"fill-opacity":.08,stroke:"none"}));
+    if(area){const a=svgEl("path",{d:d+"L"+seg[seg.length-1][0]+","+(H-pad.b)+"L"+seg[0][0]+","+(H-pad.b)+"Z",fill:m.hex,stroke:"none"});
+      /* 面积填充透明度走 token：亮 8% → 暗 14%（spec-v2 §1.2 派生规则 1） */
+      a.style.fillOpacity="var(--area-op)";svg.appendChild(a)}
   });
   const step=Math.max(1,Math.floor(points.length/6));
-  points.forEach((p,i)=>{if(i%step===0){const t=svgEl("text",{x:X(i),y:H-6,"text-anchor":"middle","font-size":11,fill:"#9AA1AC"});
+  points.forEach((p,i)=>{if(i%step===0){const t=svgEl("text",{x:X(i),y:H-6,"text-anchor":"middle","font-size":11,fill:"var(--ink3)"});
     t.textContent=p.label.length>5?p.label.slice(5):p.label;svg.appendChild(t)}});
   box.appendChild(svg);
   points.forEach((p,i)=>{
     const r=svgEl("rect",{x:X(i)-(W/points.length)/2,y:0,width:W/points.length,height:H,fill:"transparent"});
-    r.addEventListener("mousemove",ev=>showTip(ev,"<b>"+p.label+"</b><br>"+
-      (p.miss?"无数据":fmtVal(m,p.value)+" "+m.unit+(p.days>1?"（"+p.days+" 天平均）":""))));
-    r.addEventListener("mouseleave",hideTip);box.appendChild(r);
+    const tipHtml="<b>"+p.label+"</b><br>"+
+      (p.miss?"无数据":fmtVal(m,p.value)+" "+m.unit+(p.days>1?"（"+p.days+" 天平均）":""));
+    r.addEventListener("mousemove",ev=>showTip(ev,tipHtml));
+    r.addEventListener("mouseleave",hideTip);
+    /* 触屏：点按图表出现 tooltip（spec-v2 §2.4）；stopPropagation 免文档级隐藏 */
+    r.addEventListener("click",ev=>{ev.stopPropagation();showTip(ev,tipHtml)});
+    box.appendChild(r);
   });
 }
 
@@ -554,22 +675,25 @@ function barChart(box,m,points,opts){
   const pad={l:8,r:8,t:10,b:22};
   const bw=Math.max(2,(W-pad.l-pad.r)/points.length*0.6); // 柱宽＝段宽×0.6（spec §6）
   if(opts.avg>0){const y=pad.t+(H-pad.t-pad.b)*(1-opts.avg/max);
-    svg.appendChild(svgEl("line",{x1:pad.l,x2:W-pad.r,y1:y,y2:y,stroke:"#B9C0CA","stroke-width":1,"stroke-dasharray":"4 4"}))}
+    svg.appendChild(svgEl("line",{x1:pad.l,x2:W-pad.r,y1:y,y2:y,stroke:"var(--avg-line)","stroke-width":1,"stroke-dasharray":"4 4"}))}
   points.forEach((p,i)=>{
     const cx=pad.l+(W-pad.l-pad.r)*((i+0.5)/points.length);
     if(!p.miss){const h=(H-pad.t-pad.b)*(p.value/max);
       /* 当日/最新一根 100% 不透明，其余 60%（spec §3.2） */
       const last=i===points.length-1;
       svg.appendChild(svgEl("rect",{x:cx-bw/2,y:H-pad.b-h,width:bw,height:Math.max(h,0.5),rx:2,fill:m.hex,"fill-opacity":last?1:.62}))
-    }else{svg.appendChild(svgEl("rect",{x:cx-bw/2,y:H-pad.b-3,width:bw,height:3,rx:1.5,fill:"#DDE1E6"}))}
+    }else{svg.appendChild(svgEl("rect",{x:cx-bw/2,y:H-pad.b-3,width:bw,height:3,rx:1.5,fill:"var(--bar-miss)"}))}
     const r=svgEl("rect",{x:cx-(W-pad.l-pad.r)/points.length/2,y:0,width:(W-pad.l-pad.r)/points.length,height:H,fill:"transparent"});
-    r.addEventListener("mousemove",ev=>showTip(ev,"<b>"+p.label+"</b><br>"+
-      (p.miss?"无数据":fmtVal(m,p.value)+" "+m.unit)));
-    r.addEventListener("mouseleave",hideTip);svg.appendChild(r);
+    const tipHtml="<b>"+p.label+"</b><br>"+(p.miss?"无数据":fmtVal(m,p.value)+" "+m.unit);
+    r.addEventListener("mousemove",ev=>showTip(ev,tipHtml));
+    r.addEventListener("mouseleave",hideTip);
+    /* 触屏：点按出现 tooltip（spec-v2 §2.4） */
+    r.addEventListener("click",ev=>{ev.stopPropagation();showTip(ev,tipHtml)});
+    svg.appendChild(r);
   });
   const stp=Math.max(1,Math.floor(points.length/6));
   points.forEach((p,i)=>{if(i%stp===0){const t=svgEl("text",{x:pad.l+(W-pad.l-pad.r)*((i+0.5)/points.length),y:H-6,
-    "text-anchor":"middle","font-size":11,fill:"#9AA1AC"});t.textContent=p.label.length>5?p.label.slice(5):p.label;svg.appendChild(t)}});
+    "text-anchor":"middle","font-size":11,fill:"var(--ink3)"});t.textContent=p.label.length>5?p.label.slice(5):p.label;svg.appendChild(t)}});
   box.appendChild(svg);
 }
 
@@ -623,27 +747,27 @@ function renderKpis(){
     let curSum,prevSum,cmpNote;
     if(n===7){curSum=sumRange("step_count",dates.length-7,dates.length);prevSum=sumRange("step_count",dates.length-14,dates.length-7);cmpNote="7 天滚动合计"}
     else{curSum=sumRange("step_count",dates.length-n,dates.length);prevSum=sumRange("step_count",dates.length-2*n,dates.length-n);cmpNote="本段 vs 上一等长段"}
-    cards.push({type:"step_count",name:"步数",hex:"#2E7CF6",unit:"步",
+    cards.push({type:"step_count",name:"步数",hex:"var(--c-step)",unit:"步",
       val:cur?fmtInt(cur.r.total):"—",cur:curSum,prev:prevSum,sub:cmpNote,pct:true});
   }
   /* 睡眠卡：最近一晚 total_value/3600＋7 晚均值 */
   {
     const cur=lastDay("sleep_analysis");
     const avg7=avgLast("sleep_analysis",7);
-    cards.push({type:"sleep_analysis",name:"睡眠",hex:"#5E5AD0",unit:"小时",
+    cards.push({type:"sleep_analysis",name:"睡眠",hex:"var(--c-sleep)",unit:"小时",
       val:cur?(cur.r.total/3600).toFixed(1):"—",
       sub:avg7!=null?"7 晚均值 "+(avg7/3600).toFixed(1)+" 小时":"暂无均值"});
   }
   /* 静息心率卡：最近一条 average_value＋30 天均值 */
   {
     const cur=lastDay("resting_heart_rate");const avg=avgLast("resting_heart_rate",30);
-    cards.push({type:"resting_heart_rate",name:"静息心率",hex:"#FF375F",unit:"bpm",
+    cards.push({type:"resting_heart_rate",name:"静息心率",hex:"var(--c-hr)",unit:"bpm",
       val:cur?Math.round(cur.r.avg):"—",sub:avg!=null?"30 天均值 "+Math.round(avg)+" bpm":"暂无均值"});
   }
   /* HRV 卡：最近一条 average_value＋30 天均值 */
   {
     const cur=lastDay("hrv_sdnn");const avg=avgLast("hrv_sdnn",30);
-    cards.push({type:"hrv_sdnn",name:"HRV（SDNN）",hex:"#7C5CFC",unit:"ms",
+    cards.push({type:"hrv_sdnn",name:"HRV（SDNN）",hex:"var(--c-hrv)",unit:"ms",
       val:cur?Math.round(cur.r.avg):"—",sub:avg!=null?"30 天均值 "+Math.round(avg)+" ms":"暂无均值"});
   }
   $("kpiRow").innerHTML=cards.map((c,i)=>{
@@ -682,9 +806,9 @@ function renderRings(){
   const svg=$("ringsSvg");svg.innerHTML="";
   const dates=rangeDates(90);
   const data=[
-    {type:"active_energy",name:"活动能量",unit:"kcal",hex:"#F0653E"},
-    {type:"apple_exercise_time",name:"锻炼时长",unit:"min",hex:"#2FB56B"},
-    {type:"apple_stand_time",name:"站立小时",unit:"h",hex:"#0FB5AE"}];
+    {type:"active_energy",name:"活动能量",unit:"kcal",hex:"var(--c-energy)"},
+    {type:"apple_exercise_time",name:"锻炼时长",unit:"min",hex:"var(--c-exercise)"},
+    {type:"apple_stand_time",name:"站立小时",unit:"h",hex:"var(--c-stand)"}];
   let latestDate="—";
   const vals=data.map(d=>{
     const src=S.summaries[d.type]||{};
@@ -699,7 +823,8 @@ function renderRings(){
   data.forEach((d,i)=>{
     const target=RING_TARGETS[d.type];
     const r=R[i],circ=2*Math.PI*r,frac=Math.min(1,vals[i]/target);
-    svg.appendChild(svgEl("circle",{cx:C,cy:C,r,fill:"none",stroke:d.hex,"stroke-opacity":.18,"stroke-width":12}));
+    /* 轨道（未完成部分）用 --line，完成部分用指标色（spec-v2 §1.2 派生规则 2，与原型一致） */
+    svg.appendChild(svgEl("circle",{cx:C,cy:C,r,fill:"none",stroke:"var(--line)","stroke-width":12}));
     svg.appendChild(svgEl("circle",{cx:C,cy:C,r,fill:"none",stroke:d.hex,"stroke-width":12,
       "stroke-linecap":"round","stroke-dasharray":(circ*frac)+" "+circ,transform:"rotate(-90 "+C+" "+C+")"}));
   });
@@ -720,7 +845,7 @@ function chipList(){
   const known=cat.filter(t=>METRIC_BY_TYPE[t]&&t!=="stepCount");
   const rest=cat.filter(t=>!METRIC_BY_TYPE[t]&&t!=="stepCount");
   return known.map(t=>({type:t,name:METRIC_BY_TYPE[t].name,hex:METRIC_BY_TYPE[t].hex}))
-    .concat(rest.map(t=>({type:t,name:t,hex:"#8A8F98"})));
+    .concat(rest.map(t=>({type:t,name:t,hex:"var(--c-basal)"})));
 }
 function renderChips(){
   $("metricChips").innerHTML=chipList().map(m=>
@@ -772,7 +897,7 @@ function renderSleep(){
   $("sleepStats").innerHTML=[
     ["平均",avg.toFixed(1)+" 小时"],["最长",Math.max.apply(null,vals).toFixed(1)+" 小时"],
     ["最短",Math.min.apply(null,vals).toFixed(1)+" 小时"],["晚数",hit.length+" 晚"]
-  ].map(([k,v])=>'<div class="s"><div class="k">'+k+'</div><div class="v num" style="color:#5E5AD0">'+v+"</div></div>").join("");
+  ].map(([k,v])=>'<div class="s"><div class="k">'+k+'</div><div class="v num" style="color:var(--c-sleep)">'+v+"</div></div>").join("");
   const pts=points.map(p=>({...p,value:p.miss?null:p.value/3600}));
   barChart($("sleepBox"),m,pts,{avg:refAvg});
 }
@@ -789,13 +914,18 @@ function renderWorkouts(){
   $("woChips").querySelectorAll(".chip").forEach(b=>b.addEventListener("click",()=>{S.woType=b.dataset.t;renderWorkouts()}));
   const shown=S.woType==="all"?list:list.filter(w=>w.type===S.woType||w.activity_type===S.woType);
   const empty=shown.length===0;
+  const mob=isMobile();
   $("woEmpty").style.display=empty?"flex":"none";
+  /* 表格/卡片列表可见性：桌面表格、手机卡片列表（spec-v2 §2.3，同一份数据两套 DOM） */
+  $("woTableWrap").style.display=empty||!mob?"":"none";
   $("woTable").style.display=empty?"none":"table";
+  $("woCards").style.display=empty||!mob?"none":"block";
   if(empty){
     $("woEmpty").querySelector(".h").textContent="近 "+days+" 天没有训练记录";
     $("woCount").textContent="—";$("woTime").textContent="—";$("woEnergy").textContent="—";
     $("woCountSub").textContent=" ";$("woTimeSub").textContent=" ";$("woEnergySub").textContent=" ";
     $("woTable").querySelector("tbody").innerHTML="";
+    $("woCards").innerHTML="";
     return;
   }
   $("woCount").textContent=shown.length+" 次";
@@ -805,20 +935,30 @@ function renderWorkouts(){
   const energy=shown.reduce((s,w)=>s+(w.total_energy_kcal||0),0);
   $("woEnergy").innerHTML=fmtInt(energy)+'<small style="font-size:14px;font-weight:400;color:var(--ink2)"> kcal</small>';
   $("woEnergySub").textContent=" ";
-  let html="",lastDay="";
+  let html="",cards="",lastDay="";
   shown.forEach(w=>{
     if(w.local_date!==lastDay){lastDay=w.local_date;
       const d=new Date(w.local_date+"T00:00:00");
-      html+='<tr class="daygroup"><td colspan="6">'+d.getFullYear()+"年"+(d.getMonth()+1)+"月"+d.getDate()+"日</td></tr>"}
+      const dayLabel=d.getFullYear()+"年"+(d.getMonth()+1)+"月"+d.getDate()+"日";
+      html+='<tr class="daygroup"><td colspan="6">'+dayLabel+"</td></tr>";
+      cards+='<div class="daygroup-m">'+dayLabel+"</div>"} /* 日期分组头保留（spec-v2 §2.3） */
     const st=new Date(w.start_at);
     const time=String(st.getHours()).padStart(2,"0")+":"+String(st.getMinutes()).padStart(2,"0");
-    html+="<tr><td class=\"num\">"+time+"</td><td>"+(WO_TYPES[w.activity_type]||w.activity_type)+"</td>"+
-      '<td class="r num">'+Math.round(w.duration_seconds/60)+" 分钟</td>"+
-      '<td class="r num">'+(w.total_energy_kcal!=null?fmtInt(w.total_energy_kcal)+" kcal":"—")+"</td>"+
-      '<td class="r num">'+(w.distance_meters!=null?(w.distance_meters/1000).toFixed(1)+" km":"—")+"</td>"+
+    const typeName=WO_TYPES[w.activity_type]||w.activity_type;
+    const durTxt=Math.round(w.duration_seconds/60)+" 分钟";
+    const enTxt=w.total_energy_kcal!=null?fmtInt(w.total_energy_kcal)+" kcal":"—";
+    const distTxt=w.distance_meters!=null?(w.distance_meters/1000).toFixed(1)+" km":"—";
+    html+="<tr><td class=\"num\">"+time+"</td><td>"+typeName+"</td>"+
+      '<td class="r num">'+durTxt+"</td>"+
+      '<td class="r num">'+enTxt+"</td>"+
+      '<td class="r num">'+distTxt+"</td>"+
       "<td>"+(w.source_name||"—")+"</td></tr>";
+    /* 卡片行1＝类型＋时长（右对齐）；行2＝日期时间＋能量＋距离（spec-v2 §2.3） */
+    cards+='<div class="rowcard"><div class="r1"><span>'+typeName+'</span><span class="num">'+durTxt+"</span></div>"+
+      '<div class="r2">'+w.local_date+" "+time+" · "+enTxt+" · "+distTxt+"</div></div>";
   });
   $("woTable").querySelector("tbody").innerHTML=html;
+  $("woCards").innerHTML=cards;
 }
 
 /* ⑤ 身体：体重图（点稀疏，明确稀疏态） */
@@ -836,7 +976,7 @@ function renderBody(){
   $("bodyStats").innerHTML=[
     ["最新",last.toFixed(1)+" kg"],["区间变化",(last-first>=0?"+":"")+(last-first).toFixed(1)+" kg"],
     ["记录",""+hit.length+" 条"]
-  ].map(([k,v])=>'<div class="s"><div class="k">'+k+'</div><div class="v num" style="color:#D9A514">'+v+"</div></div>").join("");
+  ].map(([k,v])=>'<div class="s"><div class="k">'+k+'</div><div class="v num" style="color:var(--c-mass)">'+v+"</div></div>").join("");
   lineChart($("bodyBox"),m,points);
 }
 
@@ -851,9 +991,12 @@ function agoText(iso){
 }
 function renderSync(){
   const syncs=[...((S.digest&&S.digest.syncs)||[])].sort((a,b)=>b.received_at.localeCompare(a.received_at));
+  const mob=isMobile();
   $("syncEmpty").style.display=syncs.length?"none":"flex";
+  $("syncTableWrap").style.display=syncs.length&&mob?"none":"";
   $("syncTable").style.display=syncs.length?"table":"none";
-  if(!syncs.length){$("synctext").textContent="尚无同步";$("syncdot").className="dot";return}
+  $("syncCards").style.display=syncs.length&&mob?"block":"none";
+  if(!syncs.length){$("synctext").textContent="尚无同步";$("syncdot").className="dot";$("syncCards").innerHTML="";return}
   const newest=syncs[0].received_at;
   const hours=(Date.now()-new Date(newest).getTime())/3600000;
   /* 新鲜度色阶：<24h ok，24–48h warn，>48h danger（spec §4⑥） */
@@ -863,7 +1006,8 @@ function renderSync(){
     $("staleBanner").className="banner show";
     $("staleText").textContent="已 "+Math.floor(hours/24)+" 天未同步，iPhone 上的 HealthSync 可能没有在完成同步。";
   }else $("staleBanner").className="banner";
-  $("syncTable").querySelector("tbody").innerHTML=syncs.slice(0,50).map(s=>{
+  const top=syncs.slice(0,50);
+  $("syncTable").querySelector("tbody").innerHTML=top.map(s=>{
     const dr=s.date_range_start?s.date_range_start.slice(0,10):"—";
     const de=s.date_range_end?s.date_range_end.slice(0,10):"—";
     return "<tr><td class=\"num\">"+agoText(s.received_at)+"</td><td>"+(s.source||"—")+"</td>"+
@@ -872,6 +1016,13 @@ function renderSync(){
       '<td class="r num">'+s.workouts_count+"</td>"+
       '<td class="num">'+dr+" → "+de+"</td>"+
       '<td class="num" style="color:var(--ink3)">'+(s.export_id||"").slice(0,8)+"…</td></tr>"}).join("");
+  /* 卡片行1＝来源＋接收时间；行2＝schema＋条数＋覆盖日期＋export_id 前 8 位（spec-v2 §2.3） */
+  $("syncCards").innerHTML=top.map(s=>{
+    const dr=s.date_range_start?s.date_range_start.slice(0,10):"—";
+    const de=s.date_range_end?s.date_range_end.slice(0,10):"—";
+    return '<div class="rowcard"><div class="r1"><span>'+(s.source||"—")+'</span><span class="num">'+agoText(s.received_at)+"</span></div>"+
+      '<div class="r2">schema v'+s.schema_version+" · "+s.metrics_count+" 项指标 · "+s.workouts_count+" 次训练 · "+
+      dr+" → "+de+" · export "+(s.export_id||"").slice(0,8)+"</div></div>"}).join("");
   /* 合成数据标注＋开关（spec §0.2；开关默认剔除） */
   const devices=(S.digest&&S.digest.catalog&&S.digest.catalog.devices)||[];
   const hasSynth=devices.some(d=>d.device_id==="synthetic-smoke-test")||S.synthItems.length>0;
@@ -906,8 +1057,52 @@ $("synthToggle").addEventListener("change",e=>{
   processSummaries();
   renderKpis();renderTrend();renderSleep();renderBody();renderRings();
 });
-window.addEventListener("resize",()=>{if(S.state==="normal")renderTrend(),renderSleep(),renderBody()});
+/* 合成开关行整行可点（spec-v2 §2.4 触控目标 44px）：点行内非开关处等效切换 */
+$("synthRow").addEventListener("click",e=>{
+  if(e.target.closest(".switch"))return; // 点开关本体由 label 原生处理
+  const t=$("synthToggle");t.checked=!t.checked;
+  t.dispatchEvent(new Event("change"));
+});
+/* 手录入口：本单只留位，表单为下一单（spec-v2 §3） */
+$("entryBtn").addEventListener("click",()=>{/* 下一单：打开手录表单 */});
+
+/* ---------- 主题三态切换（spec-v2 §1.1） ----------
+ * light→dark→auto 循环；localStorage["hs-theme"] 记忆；auto 按 prefers-color-scheme
+ * 解析并监听 change 跟随。全部颜色走 CSS token（含 SVG 内 var() 引用），
+ * 切换即 token 覆盖生效，图表无需重绘（spec-v2 §1.3）。
+ * 图标：亮＝太阳、暗＝月亮、auto＝半日半月，线性描边 1.6px，颜色随按钮 currentColor。 */
+const THEME_ICON={
+  light:'<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="8" cy="8" r="3.2"/><path d="M8 1.2v1.6M8 13.2v1.6M1.2 8h1.6M13.2 8h1.6M3.2 3.2l1.1 1.1M11.7 11.7l1.1 1.1M12.8 3.2l-1.1 1.1M4.3 11.7l-1.1 1.1"/></svg>',
+  dark:'<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M13.6 9.8A6 6 0 1 1 6.2 2.4a4.8 4.8 0 0 0 7.4 7.4z"/></svg>',
+  auto:'<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="5.2"/><path d="M8 2.8a5.2 5.2 0 0 1 0 10.4z" fill="currentColor" stroke="none"/></svg>'};
+const THEME_NAME={light:"亮色",dark:"暗色",auto:"跟随系统"};
+const THEME_NEXT={light:"暗色",dark:"跟随系统",auto:"亮色"};
+function currentTheme(){const t=localStorage.getItem("hs-theme");return t==="light"||t==="dark"||t==="auto"?t:"auto"}
+function applyTheme(){
+  const t=currentTheme();
+  const eff=t==="auto"?(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"):t;
+  document.documentElement.setAttribute("data-theme",eff);
+  $("themeBtn").innerHTML=THEME_ICON[t];
+  $("themeBtn").setAttribute("aria-label","主题："+THEME_NAME[t]+"（点击切换为"+THEME_NEXT[t]+"）");
+}
+$("themeBtn").addEventListener("click",()=>{
+  const t=currentTheme();
+  localStorage.setItem("hs-theme",t==="light"?"dark":t==="dark"?"auto":"light");
+  applyTheme();
+});
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change",()=>{if(currentTheme()==="auto")applyTheme()});
+
+let wasMobile=window.innerWidth<768;
+window.addEventListener("resize",()=>{
+  /* 跨越 768px 断点时重渲染表格/卡片列表可见性（spec-v2 §2.3）——
+     不依赖 state：错误/空态下旧数据的可见性也要随断点更新 */
+  const m=window.innerWidth<768;
+  if(m!==wasMobile){wasMobile=m;renderWorkouts();renderSync()}
+  if(S.state!=="normal")return;
+  renderTrend();renderSleep();renderBody();
+});
 /* URL hash 记忆（spec §5）：#range=30d 刷新恢复 */
+applyTheme();
 (function(){
   const m=/#range=(\d+)d/.exec(location.hash);
   const n=m?[7,30,90,365].includes(+m[1])?+m[1]:30:30;
