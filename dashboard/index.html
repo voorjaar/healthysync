@@ -27,6 +27,8 @@ document.documentElement.setAttribute("data-theme",e)}catch(x){}})();
   --pill:#FAFBFC; --warn-bg:#FFF9EC; --warn-ink:#7a5a00; --err-bg:#FDEDED; --err-ink:#8f2f2f;
   --grid:#EEF0F3; --avg-line:#B9C0CA; --bar-miss:#DDE1E6; --kpi-hover:#C9CFD8; --switch-track:#D3D8DF;
   --area-op:.08; /* 图表面积填充透明度：亮 8% → 暗 14%（spec-v2 §1.2 派生规则 1） */
+  --mask:rgba(16,19,24,.45);   /* 手录表单遮罩（spec-v2 §3.3；两主题同值） */
+  --fab-border:rgba(0,0,0,.2); /* FAB 描边（spec-v2 §2.4；两主题同值） */
 }
 /* 暗色 token（spec-v2 §1.2 照抄级表；变量名与亮色一致，暗下换值） */
 :root[data-theme="dark"]{
@@ -237,6 +239,53 @@ td.r,th.r{text-align:right}
   .switch .tr::after{width:20px;height:20px}
   .switch input:checked+.tr::after{left:20px}
 }
+/* ---------- 手动录入（spec-v2 §3）：badge / FAB / 表单 / toast ---------- */
+.badge{font-size:12px;font-weight:500;border:1px solid var(--line);border-radius:4px;
+  padding:1px 5px;color:var(--ink2);white-space:nowrap}
+/* 指标色点：原生 select 的 option 无法逐条样式化，色点显示当前选中指标色 */
+.tdot{display:inline-block;width:8px;height:8px;border-radius:50%;vertical-align:middle;margin-left:2px}
+#fab{display:none;position:fixed;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));z-index:60;
+  width:56px;height:56px;border-radius:16px;border:1px solid var(--fab-border);background:var(--c-step);
+  color:var(--tip-ink);font-size:26px;line-height:1;cursor:pointer;align-items:center;justify-content:center}
+#mask{display:none;position:fixed;inset:0;background:var(--mask);z-index:100}
+#mask.show{display:block}
+#sheet{display:none;position:fixed;z-index:101;left:50%;top:50%;transform:translate(-50%,-50%);
+  width:480px;max-width:calc(100vw - 32px);background:var(--card);border:1px solid var(--line);
+  border-radius:14px;padding:22px}
+#sheet.show{display:block}
+#sheet h3{font-size:17px;font-weight:700;margin-bottom:14px}
+.fld{margin-bottom:14px}
+.fld label{display:block;font-size:13px;color:var(--ink2);margin-bottom:5px}
+.fld input,.fld select{width:100%;appearance:none;background:var(--bg);border:1px solid var(--line);
+  border-radius:8px;color:var(--ink);font:14px/1.2 inherit;padding:10px 12px;min-height:40px}
+.fld input:focus,.fld select:focus{outline:2px solid rgba(46,124,246,.5);outline-offset:0}
+.fld .unitrow{position:relative}
+.fld .unitrow .unit{position:absolute;right:12px;top:50%;transform:translateY(-50%);font-size:13px;color:var(--ink3);pointer-events:none}
+.fld .err{display:none;font-size:12px;color:var(--danger);margin-top:4px}
+.fld.bad input,.fld.bad select{border-color:var(--danger)}
+.fld.bad .err{display:block}
+#sheetErr{display:none;background:var(--err-bg);color:var(--err-ink);border-radius:8px;
+  padding:8px 12px;font-size:13px;margin-bottom:12px}
+#sheetErr.show{display:block}
+.sheet-foot{display:flex;gap:10px;justify-content:flex-end;margin-top:18px}
+.btn{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:8px;
+  padding:9px 18px;font:14px/1 inherit;cursor:pointer;min-height:40px}
+.btn.primary{background:var(--c-step);border-color:var(--c-step);color:var(--tip-ink);font-weight:600}
+.btn:disabled{opacity:.6;cursor:default}
+#toast{display:none;position:fixed;left:50%;bottom:88px;transform:translateX(-50%);z-index:110;
+  background:var(--tip-bg);color:var(--tip-ink);border:1px solid var(--tip-line);border-radius:10px;
+  padding:10px 16px;font-size:13px;align-items:center;gap:8px;max-width:calc(100vw - 32px)}
+#toast.show{display:flex}
+#toast .g{width:8px;height:8px;border-radius:50%;background:var(--ok);flex:none}
+/* 空态辅助入口文字链（spec-v2 §3.2：只出现在空态，不常驻） */
+.elink{margin-top:10px;font-size:13px;color:var(--c-step);cursor:pointer;background:none;border:none;
+  min-height:40px;padding:0 8px}
+@media (max-width:767px){
+  #fab{display:flex}
+  /* 手机底部抽屉（spec-v2 §3.3）：贴底、顶部圆角 16、最大 85vh */
+  #sheet{left:0;right:0;top:auto;bottom:0;transform:none;width:100%;max-width:none;
+    border-radius:16px 16px 0 0;max-height:85vh;overflow-y:auto}
+}
 </style>
 </head>
 <body>
@@ -279,6 +328,7 @@ td.r,th.r{text-align:right}
         <li>选择要同步的类型</li>
         <li>等待同步完成</li>
       </ol>
+      <button class="elink" data-t="step_count">手动补一条 步数 →</button>
     </div>
     <div class="grid4" id="kpiRow"></div>
     <div class="card rings-card" id="ringsCard">
@@ -298,7 +348,8 @@ td.r,th.r{text-align:right}
       <div class="stats" id="trendStats"></div>
       <div class="chartbox" id="trendBox"></div>
       <div class="empty" id="trendEmpty"><span class="ic">◌</span><span class="h"></span>
-        <span class="p">在 iPhone 上打开 HealthSync，等待一次同步完成</span></div>
+        <span class="p">在 iPhone 上打开 HealthSync，等待一次同步完成</span>
+        <button class="elink" id="trendElk">手动补一条 →</button></div>
     </div>
   </section>
 
@@ -311,7 +362,8 @@ td.r,th.r{text-align:right}
       <div class="stats" id="sleepStats"></div>
       <div class="chartbox h-sleep" id="sleepBox"></div>
       <div class="empty" id="sleepEmpty"><span class="ic">◌</span><span class="h"></span>
-        <span class="p">在 iPhone 上打开 HealthSync，等待一次同步完成</span></div>
+        <span class="p">在 iPhone 上打开 HealthSync，等待一次同步完成</span>
+        <button class="elink" data-t="sleep_analysis">手动补一条 睡眠 →</button></div>
     </div>
   </section>
 
@@ -351,7 +403,8 @@ td.r,th.r{text-align:right}
       <div class="stats" id="bodyStats"></div>
       <div class="chartbox h-body" id="bodyBox"></div>
       <div class="empty" id="bodyEmpty"><span class="ic">◌</span><span class="h"></span>
-        <span class="p">在 iPhone 上打开 HealthSync，等待一次同步完成</span></div>
+        <span class="p">在 iPhone 上打开 HealthSync，等待一次同步完成</span>
+        <button class="elink" data-t="body_mass">手动补一条 体重 →</button></div>
     </div>
   </section>
 
@@ -380,6 +433,40 @@ td.r,th.r{text-align:right}
 </div>
 
 <div id="tip"></div>
+
+<!-- 手动录入（spec-v2 §3）：手机 FAB＋遮罩＋表单（桌面 modal/手机抽屉）＋toast -->
+<button id="fab" aria-label="手动录入">＋</button>
+<div id="mask"></div>
+<div id="sheet" role="dialog" aria-modal="true" aria-label="手动录入">
+  <h3>手动录入</h3>
+  <div id="sheetErr"></div>
+  <div class="fld" id="f-type">
+    <label for="inType">指标类型 <span class="tdot" id="typeDot"></span></label>
+    <select id="inType"></select>
+  </div>
+  <div class="fld" id="f-date">
+    <label for="inDate">日期</label>
+    <input type="date" id="inDate">
+    <div class="err" id="dateErr"></div>
+  </div>
+  <div class="fld" id="f-value">
+    <label for="inValue">数值</label>
+    <div class="unitrow">
+      <input type="text" inputmode="decimal" id="inValue" placeholder="0">
+      <span class="unit" id="inUnit">步</span>
+    </div>
+    <div class="err" id="valErr"></div>
+  </div>
+  <div class="fld" id="f-note">
+    <label for="inNote">备注（可选）</label>
+    <input type="text" id="inNote" maxlength="50" placeholder="可选：如 户外跑">
+  </div>
+  <div class="sheet-foot">
+    <button class="btn" id="cancelBtn">取消</button>
+    <button class="btn primary" id="saveBtn">保存</button>
+  </div>
+</div>
+<div id="toast"><span class="g"></span><span id="toastText"></span></div>
 
 <script>
 "use strict";
@@ -418,6 +505,18 @@ const METRICS=[
  {type:"apple_sleeping_wrist_temperature",name:"腕温",hex:"var(--c-energy)",unit:"°C",agg:"measure",fmt:v=>v.toFixed(2)},
 ];
 const METRIC_BY_TYPE=Object.fromEntries(METRICS.map(m=>[m.type,m]));
+/* 手动录入 8 类指标（spec-v2 §3.3 范围校验表照抄；unit/dec 为表单显示单位，
+ * 落库单位换算由代理层 FORM_SPECS 负责，前端只发显示值）。
+ * color 与 METRICS 指标色同源（选项色点用）。 */
+const FORM_TYPES=[
+ {type:"step_count",name:"步数",unit:"步",min:0,max:100000,dec:0,color:"var(--c-step)"},
+ {type:"sleep_analysis",name:"睡眠",unit:"小时",min:0,max:24,dec:1,color:"var(--c-sleep)"},
+ {type:"body_mass",name:"体重",unit:"kg",min:20,max:300,dec:1,color:"var(--c-mass)"},
+ {type:"body_fat_percentage",name:"体脂率",unit:"%",min:1,max:75,dec:1,color:"var(--c-mass)"},
+ {type:"resting_heart_rate",name:"静息心率",unit:"bpm",min:20,max:200,dec:0,color:"var(--c-hr)"},
+ {type:"hrv_sdnn",name:"HRV",unit:"ms",min:5,max:300,dec:0,color:"var(--c-hrv)"},
+ {type:"active_energy",name:"活动能量",unit:"kcal",min:0,max:5000,dec:0,color:"var(--c-energy)"},
+ {type:"water",name:"饮水量",unit:"L",min:0,max:10,dec:1,color:"var(--c-stand)"}];
 /* 运动类型中文标签（spec §7） */
 const WO_TYPES={running:"跑步",walking:"步行",cycling:"骑行",
  highIntensityIntervalTraining:"高强度间歇",coreTraining:"核心训练",
@@ -434,6 +533,7 @@ const S={
   synthItems:[],       // 合成设备逐日贡献
   workouts:[],         // 训练列表（已分页拉全）
   summaries:{},        // type -> {date -> {total,avg,min,max,samples}}（处理后）
+  manualDates:{},      // type -> Set(date) 手录 (类型,日期) 对（代理层注入，spec-v2 §3.5）
 };
 const $=id=>document.getElementById(id);
 const fmtInt=v=>Math.round(v).toLocaleString("zh-CN");
@@ -480,6 +580,25 @@ async function api(path,params,timeoutMs){
   }finally{clearTimeout(timer)}
 }
 
+/* POST JSON（手录保存用）：15s 超时；非 2xx 抛带状态码与后端错误文案的异常 */
+async function postJSON(path,body){
+  const ctl=new AbortController();
+  const timer=setTimeout(()=>ctl.abort(),15000);
+  try{
+    const res=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify(body),signal:ctl.signal});
+    if(!res.ok){
+      let msg="HTTP "+res.status;
+      try{const j=await res.json();msg=j.detail||j.error||msg}catch(e){/* 非 JSON 错误体：保留状态码 */}
+      const e=new Error(msg);e.code=res.status;throw e;
+    }
+    return res.json();
+  }catch(e){
+    if(e.name==="AbortError"){const t=new Error("请求超时");t.code=0;throw t}
+    throw e;
+  }finally{clearTimeout(timer)}
+}
+
 /* ================================================================
  * 数据层：digest ＋ 合成日汇总 ＋ workouts 分页
  * ================================================================ */
@@ -489,6 +608,12 @@ async function loadData(){
   try{
     const digest=await api("/api/agent/health-data",{from,to},S.range>=365?30000:10000);
     S.digest=digest;
+    /* 手录标注数据（代理层注入 manual_entry_dates）：type -> Set(date)，
+     * 供空心点/badge 标注（spec-v2 §3.5）；字段缺失时按无手录处理 */
+    S.manualDates={};
+    for(const x of (digest.manual_entry_dates||[])){
+      (S.manualDates[x.type]=S.manualDates[x.type]||new Set()).add(x.local_date);
+    }
     /* 合成设备逐日贡献（代理层 DB 查询），失败不阻塞主数据 */
     let synth=[];
     try{
@@ -592,15 +717,19 @@ function aggregate(type,n){
   for(const b of buckets.values()){
     if(grain==="日"){
       const r=src[b.label];
-      points.push({label:b.label,miss:!r,value:r?r.total:null,samples:r?r.samples:0,days:r?1:0});
+      /* 手录标注（spec-v2 §3.5）：该日有手录记录 → manual=true（要标但不降权） */
+      points.push({label:b.label,miss:!r,value:r?r.total:null,samples:r?r.samples:0,days:r?1:0,
+        manual:!!r&&(S.manualDates[type]||new Set()).has(b.label)});
     }else if(b.samples===0){
       /* 周/月桶内全无数据：测量类断线，求和类留空桶 */
       points.push({label:b.label.slice(5),miss:true,value:null,samples:0,days:0});
     }else{
       /* 求和类＝Σ total；测量类＝按日 average_value 再对天平均 */
       const v=m.agg==="sum"?b.total:(b.avgN>0?b.avgW/b.avgN:b.total/b.samples);
+      /* 周/月桶：桶内任一日有手录 → manual=true */
       points.push({label:(grain==="周"?"周 ":"")+b.label.slice(grain==="周"?5:0),
-        value:v,miss:false,samples:b.samples,days:b.days.filter(d=>src[d]).length});
+        value:v,miss:false,samples:b.samples,days:b.days.filter(d=>src[d]).length,
+        manual:b.days.some(d=>(S.manualDates[type]||new Set()).has(d))});
     }
   }
   return {points,grain};
@@ -649,6 +778,9 @@ function lineChart(box,m,points){
       /* 面积填充透明度走 token：亮 8% → 暗 14%（spec-v2 §1.2 派生规则 1） */
       a.style.fillOpacity="var(--area-op)";svg.appendChild(a)}
   });
+  /* 手录空心圆点标注（spec-v2 §3.5）：指标色描边 2px、底色 --card，要标但不降权 */
+  points.forEach((p,i)=>{if(!p.miss&&p.manual)
+    svg.appendChild(svgEl("circle",{cx:X(i),cy:Y(p.value),r:4,fill:"var(--card)",stroke:m.hex,"stroke-width":2}))});
   const step=Math.max(1,Math.floor(points.length/6));
   points.forEach((p,i)=>{if(i%step===0){const t=svgEl("text",{x:X(i),y:H-6,"text-anchor":"middle","font-size":11,fill:"var(--ink3)"});
     t.textContent=p.label.length>5?p.label.slice(5):p.label;svg.appendChild(t)}});
@@ -656,7 +788,7 @@ function lineChart(box,m,points){
   points.forEach((p,i)=>{
     const r=svgEl("rect",{x:X(i)-(W/points.length)/2,y:0,width:W/points.length,height:H,fill:"transparent"});
     const tipHtml="<b>"+p.label+"</b><br>"+
-      (p.miss?"无数据":fmtVal(m,p.value)+" "+m.unit+(p.days>1?"（"+p.days+" 天平均）":""));
+      (p.miss?"无数据":fmtVal(m,p.value)+" "+m.unit+(p.days>1?"（"+p.days+" 天平均）":"")+(p.manual?" · 手动录入":""));
     r.addEventListener("mousemove",ev=>showTip(ev,tipHtml));
     r.addEventListener("mouseleave",hideTip);
     /* 触屏：点按图表出现 tooltip（spec-v2 §2.4）；stopPropagation 免文档级隐藏 */
@@ -681,10 +813,13 @@ function barChart(box,m,points,opts){
     if(!p.miss){const h=(H-pad.t-pad.b)*(p.value/max);
       /* 当日/最新一根 100% 不透明，其余 60%（spec §3.2） */
       const last=i===points.length-1;
-      svg.appendChild(svgEl("rect",{x:cx-bw/2,y:H-pad.b-h,width:bw,height:Math.max(h,0.5),rx:2,fill:m.hex,"fill-opacity":last?1:.62}))
+      /* 手录空心柱标注（spec-v2 §3.5 空心点语义在柱状图上的适配）：底色 --card＋指标色描边 2px */
+      svg.appendChild(p.manual
+        ?svgEl("rect",{x:cx-bw/2,y:H-pad.b-h,width:bw,height:Math.max(h,0.5),rx:2,fill:"var(--card)",stroke:m.hex,"stroke-width":2})
+        :svgEl("rect",{x:cx-bw/2,y:H-pad.b-h,width:bw,height:Math.max(h,0.5),rx:2,fill:m.hex,"fill-opacity":last?1:.62}))
     }else{svg.appendChild(svgEl("rect",{x:cx-bw/2,y:H-pad.b-3,width:bw,height:3,rx:1.5,fill:"var(--bar-miss)"}))}
     const r=svgEl("rect",{x:cx-(W-pad.l-pad.r)/points.length/2,y:0,width:(W-pad.l-pad.r)/points.length,height:H,fill:"transparent"});
-    const tipHtml="<b>"+p.label+"</b><br>"+(p.miss?"无数据":fmtVal(m,p.value)+" "+m.unit);
+    const tipHtml="<b>"+p.label+"</b><br>"+(p.miss?"无数据":fmtVal(m,p.value)+" "+m.unit+(p.manual?" · 手动录入":""));
     r.addEventListener("mousemove",ev=>showTip(ev,tipHtml));
     r.addEventListener("mouseleave",hideTip);
     /* 触屏：点按出现 tooltip（spec-v2 §2.4） */
@@ -748,7 +883,9 @@ function renderKpis(){
     if(n===7){curSum=sumRange("step_count",dates.length-7,dates.length);prevSum=sumRange("step_count",dates.length-14,dates.length-7);cmpNote="7 天滚动合计"}
     else{curSum=sumRange("step_count",dates.length-n,dates.length);prevSum=sumRange("step_count",dates.length-2*n,dates.length-n);cmpNote="本段 vs 上一等长段"}
     cards.push({type:"step_count",name:"步数",hex:"var(--c-step)",unit:"步",
-      val:cur?fmtInt(cur.r.total):"—",cur:curSum,prev:prevSum,sub:cmpNote,pct:true});
+      val:cur?fmtInt(cur.r.total):"—",cur:curSum,prev:prevSum,sub:cmpNote,pct:true,
+      /* 当日值来自手录 → 副行 badge（spec-v2 §3.5） */
+      manual:!!cur&&(S.manualDates.step_count||new Set()).has(cur.date)});
   }
   /* 睡眠卡：最近一晚 total_value/3600＋7 晚均值 */
   {
@@ -756,19 +893,22 @@ function renderKpis(){
     const avg7=avgLast("sleep_analysis",7);
     cards.push({type:"sleep_analysis",name:"睡眠",hex:"var(--c-sleep)",unit:"小时",
       val:cur?(cur.r.total/3600).toFixed(1):"—",
-      sub:avg7!=null?"7 晚均值 "+(avg7/3600).toFixed(1)+" 小时":"暂无均值"});
+      sub:avg7!=null?"7 晚均值 "+(avg7/3600).toFixed(1)+" 小时":"暂无均值",
+      manual:!!cur&&(S.manualDates.sleep_analysis||new Set()).has(cur.date)});
   }
   /* 静息心率卡：最近一条 average_value＋30 天均值 */
   {
     const cur=lastDay("resting_heart_rate");const avg=avgLast("resting_heart_rate",30);
     cards.push({type:"resting_heart_rate",name:"静息心率",hex:"var(--c-hr)",unit:"bpm",
-      val:cur?Math.round(cur.r.avg):"—",sub:avg!=null?"30 天均值 "+Math.round(avg)+" bpm":"暂无均值"});
+      val:cur?Math.round(cur.r.avg):"—",sub:avg!=null?"30 天均值 "+Math.round(avg)+" bpm":"暂无均值",
+      manual:!!cur&&(S.manualDates.resting_heart_rate||new Set()).has(cur.date)});
   }
   /* HRV 卡：最近一条 average_value＋30 天均值 */
   {
     const cur=lastDay("hrv_sdnn");const avg=avgLast("hrv_sdnn",30);
     cards.push({type:"hrv_sdnn",name:"HRV（SDNN）",hex:"var(--c-hrv)",unit:"ms",
-      val:cur?Math.round(cur.r.avg):"—",sub:avg!=null?"30 天均值 "+Math.round(avg)+" ms":"暂无均值"});
+      val:cur?Math.round(cur.r.avg):"—",sub:avg!=null?"30 天均值 "+Math.round(avg)+" ms":"暂无均值",
+      manual:!!cur&&(S.manualDates.hrv_sdnn||new Set()).has(cur.date)});
   }
   $("kpiRow").innerHTML=cards.map((c,i)=>{
     let subHtml=c.sub;
@@ -782,7 +922,7 @@ function renderKpis(){
     return '<div class="card kpi" tabindex="0" data-t="'+c.type+'" role="button" aria-label="'+c.name+'，查看趋势">'+
       '<div class="lab"><span class="sw" style="background:'+c.hex+'"></span>'+c.name+"</div>"+
       '<div class="val num">'+c.val+"<small>"+c.unit+"</small></div>"+
-      '<div class="sub">'+subHtml+"</div>"+
+      '<div class="sub">'+subHtml+(c.manual?' <span class="badge">手动</span>':"")+"</div>"+
       '<div class="spark" id="spark-'+i+'"></div></div>';
   }).join("");
   /* sparkline：最近 21 天日值 */
@@ -864,7 +1004,9 @@ function renderTrend(){
   $("trendEmpty").style.display=empty?"flex":"none";
   $("trendBox").style.display=empty?"none":"block";
   $("trendStats").style.display=empty?"none":"flex";
-  if(empty){$("trendEmpty").querySelector(".h").textContent="近 "+S.range+" 天没有"+m.name+"数据";return}
+  if(empty){$("trendEmpty").querySelector(".h").textContent="近 "+S.range+" 天没有"+m.name+"数据";
+    /* 空态辅助入口：文字链带当前指标名，点击打开表单并预选（spec-v2 §3.2） */
+    $("trendElk").textContent="手动补一条 "+m.name+" →";return}
   const vals=hit.map(p=>p.value);
   const avg=vals.reduce((s,v)=>s+v,0)/vals.length;
   /* 统计行：段内 avg/min/max/样本天数（spec §4） */
@@ -1010,8 +1152,10 @@ function renderSync(){
   $("syncTable").querySelector("tbody").innerHTML=top.map(s=>{
     const dr=s.date_range_start?s.date_range_start.slice(0,10):"—";
     const de=s.date_range_end?s.date_range_end.slice(0,10):"—";
-    return "<tr><td class=\"num\">"+agoText(s.received_at)+"</td><td>"+(s.source||"—")+"</td>"+
-      '<td class="num">v'+s.schema_version+"</td>"+
+    /* 手录批次（spec-v2 §3.5）：来源列「手动录入」、schema 列「—」 */
+    const man=s.source==="manual-entry";
+    return "<tr><td class=\"num\">"+agoText(s.received_at)+"</td><td>"+(man?"手动录入":(s.source||"—"))+"</td>"+
+      '<td class="num">'+(man?"—":"v"+s.schema_version)+"</td>"+
       '<td class="r num">'+s.metrics_count+"</td>"+
       '<td class="r num">'+s.workouts_count+"</td>"+
       '<td class="num">'+dr+" → "+de+"</td>"+
@@ -1020,8 +1164,9 @@ function renderSync(){
   $("syncCards").innerHTML=top.map(s=>{
     const dr=s.date_range_start?s.date_range_start.slice(0,10):"—";
     const de=s.date_range_end?s.date_range_end.slice(0,10):"—";
-    return '<div class="rowcard"><div class="r1"><span>'+(s.source||"—")+'</span><span class="num">'+agoText(s.received_at)+"</span></div>"+
-      '<div class="r2">schema v'+s.schema_version+" · "+s.metrics_count+" 项指标 · "+s.workouts_count+" 次训练 · "+
+    const man=s.source==="manual-entry";
+    return '<div class="rowcard"><div class="r1"><span>'+(man?"手动录入":(s.source||"—"))+'</span><span class="num">'+agoText(s.received_at)+"</span></div>"+
+      '<div class="r2">'+(man?"schema —":"schema v"+s.schema_version)+" · "+s.metrics_count+" 项指标 · "+s.workouts_count+" 次训练 · "+
       dr+" → "+de+" · export "+(s.export_id||"").slice(0,8)+"</div></div>"}).join("");
   /* 合成数据标注＋开关（spec §0.2；开关默认剔除） */
   const devices=(S.digest&&S.digest.catalog&&S.digest.catalog.devices)||[];
@@ -1064,7 +1209,122 @@ $("synthRow").addEventListener("click",e=>{
   t.dispatchEvent(new Event("change"));
 });
 /* 手录入口：本单只留位，表单为下一单（spec-v2 §3） */
-$("entryBtn").addEventListener("click",()=>{/* 下一单：打开手录表单 */});
+/* ---------- 手动录入（spec-v2 §3） ----------
+ * 入口：顶栏「＋ 录入」（桌面）/FAB（手机）/空态文字链（预选指标）。
+ * 表单：桌面居中 modal、手机底部抽屉；校验失败＝框描边 danger＋框下红字＋不发请求；
+ * 保存成功＝关表单＋toast＋整页重拉 digest（§3.6，与时间范围切换同一函数）。
+ * 键盘：Enter＝保存、Esc＝取消、Tab 焦点圈闭在 modal 内（§3.4）。 */
+$("inType").innerHTML=FORM_TYPES.map(f=>'<option value="'+f.type+'">'+f.name+"（"+f.unit+"）</option>").join("");
+/* 单位后缀＋色点随指标类型联动（§3.3：单位不可编辑） */
+function updateTypeUI(){
+  const ft=FORM_TYPES.find(f=>f.type===$("inType").value)||FORM_TYPES[0];
+  $("inUnit").textContent=ft.unit;
+  $("typeDot").style.background=ft.color;
+}
+$("inType").addEventListener("change",updateTypeUI);
+function openForm(type){
+  $("inType").value=type&&FORM_TYPES.some(f=>f.type===type)?type:FORM_TYPES[0].type;
+  updateTypeUI();
+  $("inDate").value=dstr(today());
+  $("inDate").max=dstr(today()); // 不可选未来（§3.3）
+  $("inValue").value="";
+  $("inNote").value="";
+  $("f-date").classList.remove("bad");$("f-value").classList.remove("bad");
+  $("dateErr").textContent="";$("valErr").textContent="";
+  $("sheetErr").textContent="";$("sheetErr").className="";
+  $("saveBtn").disabled=false;$("saveBtn").textContent="保存";
+  $("mask").classList.add("show");$("sheet").classList.add("show");
+  $("inType").focus(); // 默认焦点落在指标类型（§3.3）
+}
+function closeForm(){
+  $("mask").classList.remove("show");$("sheet").classList.remove("show");
+  $("sheet").style.bottom="";
+}
+$("entryBtn").addEventListener("click",()=>openForm(null));
+$("fab").addEventListener("click",()=>openForm(null));
+$("cancelBtn").addEventListener("click",closeForm);
+$("mask").addEventListener("click",closeForm);
+/* 空态辅助入口（§3.2）：文字链打开表单并预选指标；趋势空态链预选当前指标 */
+document.querySelectorAll(".elink").forEach(b=>b.addEventListener("click",()=>{
+  openForm(b.dataset.t||(b.id==="trendElk"?S.metric:null))}));
+/* 校验（§3.3 范围表）：失败＝框描边 danger＋框下红字＋聚焦第一个错框＋不发请求 */
+function validateEntry(){
+  const ft=FORM_TYPES.find(f=>f.type===$("inType").value)||FORM_TYPES[0];
+  let ok=true,firstBad=null;
+  const date=$("inDate").value;
+  const dateBad=!date||date>dstr(today());
+  $("f-date").classList.toggle("bad",dateBad);
+  $("dateErr").textContent=dateBad?(date?"日期不能晚于今天":"日期必填"):"";
+  if(dateBad){ok=false;firstBad=firstBad||$("inDate")}
+  const raw=$("inValue").value.trim();
+  const val=raw===""?NaN:Number(raw);
+  let valMsg="";
+  if(raw==="")valMsg="数值必填";
+  else if(!isFinite(val))valMsg="请输入数字";
+  else if(val<ft.min||val>ft.max)valMsg=ft.name+"应在 "+ft.min.toLocaleString("zh-CN")+"–"+ft.max.toLocaleString("zh-CN")+ft.unit+" 之间";
+  $("f-value").classList.toggle("bad",!!valMsg);
+  $("valErr").textContent=valMsg;
+  if(valMsg){ok=false;firstBad=firstBad||$("inValue")}
+  if(firstBad)firstBad.focus();
+  return ok?{ft,date,val}:null;
+}
+/* 保存（§3.4 流程）：按钮「保存中…」禁用 → POST → 成功关表单＋toast＋整页重拉；
+ * 失败表单不关、顶部红条「保存失败（<code>），请重试」、按钮恢复 */
+function fmtEntryVal(v,ft){return ft.dec>0?v.toFixed(ft.dec):Math.round(v).toLocaleString("zh-CN")}
+function fmtCnDate(dateStr){const p=dateStr.split("-");return (+p[1])+"月"+(+p[2])+"日"}
+let toastTimer=null;
+function showToast(text){
+  $("toastText").textContent=text;
+  $("toast").classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer=setTimeout(()=>$('toast').classList.remove("show"),2500); // 绿点 toast 2.5s（§3.4）
+}
+async function saveEntry(){
+  const v=validateEntry();
+  if(!v)return;
+  const btn=$("saveBtn");
+  btn.disabled=true;btn.textContent="保存中…";
+  $("sheetErr").textContent="";$("sheetErr").className="";
+  try{
+    await postJSON("/api/dashboard/entry",{type:v.ft.type,date:v.date,value:v.val,
+      note:$("inNote").value.trim()||undefined});
+    closeForm();
+    showToast("已录入："+v.ft.name+" "+fmtEntryVal(v.val,v.ft)+" "+v.ft.unit+" · "+fmtCnDate(v.date)+"（手动）");
+    await loadData(); // 整页重拉 digest＋重渲染（§3.6，不做局部 DOM 补丁）
+  }catch(e){
+    $("sheetErr").textContent="保存失败"+(e.code?"（"+e.code+"）":"")+"，请重试";
+    $("sheetErr").className="show";
+  }finally{
+    btn.disabled=false;btn.textContent="保存";
+  }
+}
+$("saveBtn").addEventListener("click",saveEntry);
+/* 键盘（§3.4）：Enter＝保存、Esc＝取消、Tab 焦点圈闭在 modal 内 */
+$("sheet").addEventListener("keydown",e=>{
+  if(e.key==="Escape"){e.preventDefault();closeForm();return}
+  if(e.key==="Enter"){e.preventDefault();saveEntry();return}
+  if(e.key==="Tab"){
+    const f=[...$("sheet").querySelectorAll("select,input,button")].filter(x=>!x.disabled);
+    if(!f.length)return;
+    const first=f[0],last=f[f.length-1];
+    if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus()}
+    else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus()}
+  }
+});
+/* 手机：下滑关闭（§3.3）；键盘弹出时抽屉上推，保存按钮保持可见（§3.4 visualViewport） */
+let touchY=null;
+$("sheet").addEventListener("touchstart",e=>{touchY=e.touches[0].clientY},{passive:true});
+$("sheet").addEventListener("touchend",e=>{
+  if(touchY!=null&&$("sheet").scrollTop<=0&&e.changedTouches[0].clientY-touchY>60)closeForm();
+  touchY=null;
+},{passive:true});
+if(window.visualViewport){
+  window.visualViewport.addEventListener("resize",()=>{
+    if(!$("sheet").classList.contains("show"))return;
+    const offset=Math.max(0,window.innerHeight-window.visualViewport.height-window.visualViewport.offsetTop);
+    $("sheet").style.bottom=offset+"px";
+  });
+}
 
 /* ---------- 主题三态切换（spec-v2 §1.1） ----------
  * light→dark→auto 循环；localStorage["hs-theme"] 记忆；auto 按 prefers-color-scheme
